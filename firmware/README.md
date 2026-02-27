@@ -1,5 +1,27 @@
 # Firmware Team Git Convention
 
+## Branch Strategy
+
+기본 전략:
+- `main`: 항상 배포 가능한 안정 브랜치
+- `develop`: 통합 개발 브랜치(기본 작업 기준 브랜치)
+- 기능/수정 작업은 모두 작업 브랜치에서 진행 후 PR로 병합
+
+브랜치 네이밍:
+- `feat/fw-<topic>`: 펌웨어 기능 개발
+- `feat/iot-<topic>`: IoT 기능 개발
+- `fix/fw-<topic>`: 펌웨어 버그 수정
+- `fix/iot-<topic>`: IoT 버그 수정
+- `chore/<topic>`: 빌드/설정/정리 작업
+- `docs/<topic>`: 문서 작업
+
+운영 규칙:
+- `main`, `develop`에 직접 push 금지
+- 모든 변경은 PR 필수
+- PR 병합 전 최소 1명 리뷰 승인 권장
+- CI(빌드/테스트) 통과 후 병합
+- 머지 방식은 `Squash merge` 권장
+
 ## Commit Message Rule
 
 형식:
