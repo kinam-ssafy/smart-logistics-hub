@@ -1,0 +1,27 @@
+pipeline {
+  agent any
+
+  options {
+    timestamps()
+  }
+
+  stages {
+    stage('Checkout') {
+      steps {
+        checkout scm
+      }
+    }
+
+    stage('Build (placeholder)') {
+      steps {
+        sh 'echo "TODO: 펌웨어 빌드 명령 추가 (예: make/cmake/cubeide headless)."'
+      }
+    }
+
+    stage('Test/Static Analysis (placeholder)') {
+      steps {
+        sh 'echo "TODO: 테스트 및 정적분석 단계 추가."'
+      }
+    }
+  }
+}
