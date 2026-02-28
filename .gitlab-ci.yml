@@ -1,0 +1,295 @@
+workflow:
+  rules:
+    - when: always
+
+stages:
+  - validate
+  - analyze
+  - test
+  - notify
+
+.fw_changed_files_c_h: &fw_changed_files_c_h >
+  CHANGED_FILES=$(git diff --name-only origin/$CI_DEFAULT_BRANCH...HEAD --
+  firmware/stm32h723_fw/src/ap
+  firmware/stm32h723_fw/src/common
+  firmware/stm32h723_fw/src/hw | grep -E '\.(c|h)$' || true)
+
+commit_msg_check:
+  stage: validate
+  tags:
+    - wooshh-mac-mini
+  script:
+    - 'echo "$CI_COMMIT_MESSAGE"'
+    - 'echo "$CI_COMMIT_MESSAGE" | grep -E "^(add|fix|refactor|docs|test|chore)\((FW|IOT)\): .+"'
+
+clang_format_fw:
+  stage: validate
+  tags:
+    - wooshh-mac-mini
+  script:
+    - 'command -v clang-format >/dev/null || { echo "clang-format not found"; exit 1; }'
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/clang_format.txt"'
+    - *fw_changed_files_c_h
+    - 'echo "format 검사 대상 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "format 검사할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      while IFS= read -r file; do
+        [ -n "$file" ] && clang-format -i "$file"
+      done <<EOF
+      $CHANGED_FILES
+      EOF
+    - |
+      if git diff --exit-code origin/$CI_DEFAULT_BRANCH...HEAD -- $CHANGED_FILES; then
+        printf "PASS\n포맷 이슈 없음\n" > "$REPORT_FILE"
+      else
+        {
+          echo "FAIL"
+          echo "clang-format 불일치"
+          echo "$CHANGED_FILES"
+        } > "$REPORT_FILE"
+        echo "clang-format 불일치: 로컬에서 포맷 후 커밋하세요."
+        exit 1
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/clang_format.txt
+
+cppcheck_fw:
+  stage: analyze
+  tags:
+    - wooshh-mac-mini
+  script:
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/cppcheck.txt"'
+    - *fw_changed_files_c_h
+    - 'echo "변경된 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "분석할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      if cppcheck \
+        --std=c99 --language=c --force \
+        --enable=warning,performance,portability \
+        --inconclusive \
+        --inline-suppr \
+        --suppress=missingIncludeSystem \
+        --suppress=unusedFunction \
+        --error-exitcode=2 \
+        $CHANGED_FILES 2>&1 | tee reports/cppcheck_raw.txt; then
+        {
+          echo "PASS"
+          sed -n '1,60p' reports/cppcheck_raw.txt
+        } > "$REPORT_FILE"
+      else
+        {
+          echo "FAIL"
+          sed -n '1,120p' reports/cppcheck_raw.txt
+        } > "$REPORT_FILE"
+        exit 1
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/cppcheck.txt
+
+llm_review_fw:
+  stage: analyze
+  tags:
+    - wooshh-mac-mini
+  script:
+    - 'command -v ollama >/dev/null || { echo "ollama not found"; exit 1; }'
+    - 'MODEL="qwen2.5-coder:14b"'
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/llm_review.txt"'
+    - *fw_changed_files_c_h
+    - 'echo "LLM 분석 대상 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "LLM 분석할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      HAS_ISSUE=0
+      : > "$REPORT_FILE"
+      while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        RESULT=$({
+          echo "너는 임베디드 C 코드 리뷰어다."
+          echo "반드시 한국어로만 답해라."
+          echo "코드 설명/요약은 금지한다."
+          echo "버그/리스크만 심각도 순으로 최대 3줄 출력해라."
+          echo "형식: 심각도|파일|이슈"
+          echo "이슈가 없으면 아무것도 출력하지 마라."
+          echo
+          echo "[파일] $file"
+          cat "$file"
+        } | ollama run "$MODEL" --hidethinking | sed '/^[[:space:]]*$/d')
+
+        if [ -n "$RESULT" ]; then
+          HAS_ISSUE=1
+          echo "===== $file ====="
+          printf "%s\n" "$RESULT"
+          echo
+          {
+            echo "===== $file ====="
+            printf "%s\n" "$RESULT"
+            echo
+          } >> "$REPORT_FILE"
+        fi
+      done <<EOF
+      $CHANGED_FILES
+      EOF
+      if [ "$HAS_ISSUE" -eq 1 ]; then
+        :
+      else
+        printf "PASS\nLLM 이슈 없음\n" | tee "$REPORT_FILE"
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/llm_review.txt
+
+llm_summary_fw:
+  stage: notify
+  tags:
+    - wooshh-mac-mini
+  script:
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/llm_summary.txt"'
+    - 'COMMIT_TITLE="${CI_COMMIT_TITLE:-}"'
+    - 'MODEL="${LLM_SUMMARY_MODEL:-qwen3:8b}"'
+    - |
+      DIFF_INPUT="$(git diff --no-color --unified=0 origin/$CI_DEFAULT_BRANCH...HEAD -- . | sed -n '1,250p')"
+      DIFF_STATS="$(git diff --shortstat origin/$CI_DEFAULT_BRANCH...HEAD -- . | sed 's/^ *//')"
+      LLM_SUMMARY=""
+      if command -v ollama >/dev/null; then
+        LLM_SUMMARY=$({
+          echo "너는 Git 커밋 요약 도우미다."
+          echo "출력은 한국어 한 줄만, 최대 50자."
+          echo "반드시 커밋 메시지와 다른 문장으로 작성해라."
+          echo "커밋 메시지를 그대로 복사/재배열/축약하지 마라."
+          echo "설명, 따옴표, 개행, 불릿 없이 문장만 출력."
+          echo
+          echo "[커밋 메시지]"
+          echo "$COMMIT_TITLE"
+          echo
+          echo "[git diff]"
+          echo "$DIFF_INPUT"
+        } | ollama run "$MODEL" --hidethinking 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //; s/ $//' | cut -c1-120)
+
+        if [ -n "$LLM_SUMMARY" ] && [ "$LLM_SUMMARY" = "$COMMIT_TITLE" ]; then
+          LLM_SUMMARY=$({
+            echo "출력은 한국어 한 줄만, 최대 50자."
+            echo "아래 커밋 메시지와 절대 동일하지 않게 작성."
+            echo "변경 목적을 diff 기준으로 다시 요약."
+            echo
+            echo "[금지 문장]"
+            echo "$COMMIT_TITLE"
+            echo
+            echo "[git diff]"
+            echo "$DIFF_INPUT"
+          } | ollama run "$MODEL" --hidethinking 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //; s/ $//' | cut -c1-120)
+        fi
+      fi
+      if [ -z "$LLM_SUMMARY" ] || [ "$LLM_SUMMARY" = "$COMMIT_TITLE" ]; then
+        if [ -n "$DIFF_STATS" ]; then
+          LLM_SUMMARY="변경 요약: ${DIFF_STATS}"
+        else
+          LLM_SUMMARY="변경 요약: 파일/라인 변경 존재"
+        fi
+      fi
+      printf "%s\n" "$LLM_SUMMARY" | tee "$REPORT_FILE"
+  artifacts:
+    when: always
+    paths:
+      - reports/llm_summary.txt
+
+notify_mattermost_fw:
+  stage: notify
+  when: always
+  tags:
+    - wooshh-mac-mini
+  needs:
+    - job: clang_format_fw
+      artifacts: true
+    - job: cppcheck_fw
+      artifacts: true
+    - job: llm_review_fw
+      artifacts: true
+    - job: llm_summary_fw
+      artifacts: true
+  script:
+    - 'WEBHOOK_URL="https://meeting.ssafy.com/hooks/uo5tutikbfg1jxb4w95rwg1qxh"'
+    - 'CLANG_RESULT="$(sed -n "1,40p" reports/clang_format.txt 2>/dev/null || echo "결과 없음")"'
+    - 'CPPCHECK_RESULT="$(sed -n "1,60p" reports/cppcheck.txt 2>/dev/null || echo "결과 없음")"'
+    - 'LLM_RESULT="$(sed -n "1,60p" reports/llm_review.txt 2>/dev/null || echo "결과 없음")"'
+    - 'LLM_SUMMARY="$(sed -n "1p" reports/llm_summary.txt 2>/dev/null || echo "결과 없음")"'
+    - 'CLANG_HEAD="$(sed -n "1p" reports/clang_format.txt 2>/dev/null || echo "결과 없음")"'
+    - 'CPPCHECK_HEAD="$(sed -n "1p" reports/cppcheck.txt 2>/dev/null || echo "결과 없음")"'
+    - 'LLM_HEAD="$(sed -n "1p" reports/llm_review.txt 2>/dev/null || echo "결과 없음")"'
+    - 'COMMIT_AUTHOR="${GITLAB_USER_NAME:-unknown}"'
+    - 'COMMIT_AUTHOR_EMAIL="${GITLAB_USER_EMAIL:-unknown}"'
+    - 'COMMIT_TITLE="${CI_COMMIT_TITLE:-}"'
+    - |
+      status_icon() {
+        case "$1" in
+          PASS*) echo "✅" ;;
+          FAIL*) echo "❌" ;;
+          *) echo "➖" ;;
+        esac
+      }
+      CLANG_ICON="$(status_icon "$CLANG_HEAD")"
+      CPPCHECK_ICON="$(status_icon "$CPPCHECK_HEAD")"
+      LLM_ICON="$(status_icon "$LLM_HEAD")"
+      HEADER_ICON="✅"
+      printf '%s\n%s\n%s\n' "$CLANG_HEAD" "$CPPCHECK_HEAD" "$LLM_HEAD" | grep -q '^FAIL' && HEADER_ICON="🚨"
+    - |
+      MESSAGE=$(cat <<EOF
+      #### ${HEADER_ICON} FW CI 결과 리포트
+      > **${CI_PROJECT_PATH}** · \`${CI_COMMIT_REF_NAME}\` · [Pipeline #${CI_PIPELINE_ID}](${CI_PIPELINE_URL})
+
+      ##### 🧾 커밋 정보
+      - **SHA**: \`${CI_COMMIT_SHORT_SHA}\`
+      - **작성자**: ${COMMIT_AUTHOR} <${COMMIT_AUTHOR_EMAIL}>
+      - **커밋 메시지**: ${COMMIT_TITLE}
+      - **LLM 요약**: ${LLM_SUMMARY}
+
+      ##### 📌 검사 요약
+      | 항목 | 결과 |
+      | --- | --- |
+      | ${CLANG_ICON} 포매팅 | ${CLANG_HEAD} |
+      | ${CPPCHECK_ICON} 정적 분석 | ${CPPCHECK_HEAD} |
+      | ${LLM_ICON} LLM 분석 | ${LLM_HEAD} |
+
+      ##### 🔍 포매팅 상세
+      \`\`\`
+      ${CLANG_RESULT}
+      \`\`\`
+
+      ##### 🧠 정적 분석 상세
+      \`\`\`
+      ${CPPCHECK_RESULT}
+      \`\`\`
+
+      ##### 🤖 LLM 분석 상세
+      \`\`\`
+      ${LLM_RESULT}
+      \`\`\`
+      EOF
+      )
+      printf '%s' "$MESSAGE" | jq -Rs '{text: .}' > mm_payload.json
+      curl -sS -X POST -H "Content-Type: application/json" --data @mm_payload.json "$WEBHOOK_URL"
