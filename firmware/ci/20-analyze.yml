@@ -1,0 +1,95 @@
+cppcheck_fw:
+  extends: .fw_changed_files_c_h
+  stage: analyze
+  tags:
+    - $RUNNER_TAG
+  script:
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/cppcheck.txt"'
+    - 'echo "변경된 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "분석할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      if cppcheck \
+        --std=c99 --language=c --force \
+        --enable=warning,performance,portability \
+        --inconclusive \
+        --inline-suppr \
+        --suppress=missingIncludeSystem \
+        --suppress=unusedFunction \
+        --error-exitcode=2 \
+        $CHANGED_FILES 2>&1 | tee reports/cppcheck_raw.txt; then
+        {
+          echo "PASS"
+          sed -n '1,60p' reports/cppcheck_raw.txt
+        } > "$REPORT_FILE"
+      else
+        {
+          echo "FAIL"
+          sed -n '1,120p' reports/cppcheck_raw.txt
+        } > "$REPORT_FILE"
+        exit 1
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/cppcheck.txt
+
+llm_review_fw:
+  extends: .fw_changed_files_c_h
+  stage: analyze
+  tags:
+    - $RUNNER_TAG
+  script:
+    - 'command -v ollama >/dev/null || { echo "ollama not found"; exit 1; }'
+    - 'MODEL="qwen2.5-coder:14b"'
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/llm_review.txt"'
+    - 'echo "LLM 분석 대상 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "LLM 분석할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      HAS_ISSUE=0
+      : > "$REPORT_FILE"
+      while IFS= read -r file; do
+        [ -z "$file" ] && continue
+        RESULT=$({
+          echo "너는 임베디드 C 코드 리뷰어다."
+          echo "반드시 한국어로만 답해라."
+          echo "코드 설명/요약은 금지한다."
+          echo "버그/리스크만 심각도 순으로 최대 3줄 출력해라."
+          echo "형식: 심각도|파일|이슈"
+          echo "이슈가 없으면 아무것도 출력하지 마라."
+          echo
+          echo "[파일] $file"
+          cat "$file"
+        } | ollama run "$MODEL" --hidethinking | sed '/^[[:space:]]*$/d')
+
+        if [ -n "$RESULT" ]; then
+          HAS_ISSUE=1
+          {
+            echo "===== $file ====="
+            printf "%s\n" "$RESULT"
+            echo
+          } | tee -a "$REPORT_FILE"
+        fi
+      done <<EOF
+      $CHANGED_FILES
+      EOF
+      if [ "$HAS_ISSUE" -eq 0 ]; then
+        printf "PASS\nLLM 이슈 없음\n" | tee "$REPORT_FILE"
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/llm_review.txt

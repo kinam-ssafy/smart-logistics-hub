@@ -1,0 +1,47 @@
+commit_msg_check:
+  stage: validate
+  tags:
+    - $RUNNER_TAG
+  script:
+    - 'echo "$CI_COMMIT_MESSAGE"'
+    - 'echo "$CI_COMMIT_MESSAGE" | grep -E "^(add|fix|refactor|docs|test|chore)\((FW|IOT)\): .+"'
+
+clang_format_fw:
+  extends: .fw_changed_files_c_h
+  stage: validate
+  tags:
+    - $RUNNER_TAG
+  script:
+    - 'command -v clang-format >/dev/null || { echo "clang-format not found"; exit 1; }'
+    - 'mkdir -p reports'
+    - 'REPORT_FILE="reports/clang_format.txt"'
+    - 'echo "format 검사 대상 파일:"'
+    - 'echo "$CHANGED_FILES"'
+    - |
+      if [ -z "$CHANGED_FILES" ]; then
+        echo "format 검사할 변경 파일 없음"
+        printf "PASS\n대상 파일 없음\n" > "$REPORT_FILE"
+        exit 0
+      fi
+    - |
+      while IFS= read -r file; do
+        [ -n "$file" ] && clang-format -i "$file"
+      done <<EOF
+      $CHANGED_FILES
+      EOF
+    - |
+      if git diff --exit-code origin/$CI_DEFAULT_BRANCH...HEAD -- $CHANGED_FILES; then
+        printf "PASS\n포맷 이슈 없음\n" > "$REPORT_FILE"
+      else
+        {
+          echo "FAIL"
+          echo "clang-format 불일치"
+          echo "$CHANGED_FILES"
+        } > "$REPORT_FILE"
+        echo "clang-format 불일치: 로컬에서 포맷 후 커밋하세요."
+        exit 1
+      fi
+  artifacts:
+    when: always
+    paths:
+      - reports/clang_format.txt
