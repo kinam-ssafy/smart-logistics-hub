@@ -1,5 +1,6 @@
 llm_summary_fw:
-  stage: notify
+  stage: analyze
+  when: always
   tags:
     - $RUNNER_TAG
   script:
@@ -44,15 +45,11 @@ notify_mattermost_fw:
   when: always
   tags:
     - $RUNNER_TAG
-  needs:
-    - job: clang_format_fw
-      artifacts: true
-    - job: cppcheck_fw
-      artifacts: true
-    - job: llm_review_fw
-      artifacts: true
-    - job: llm_summary_fw
-      artifacts: true
+  dependencies:
+    - clang_format_fw
+    - cppcheck_fw
+    - llm_review_fw
+    - llm_summary_fw
   script:
     - 'WEBHOOK_URL="https://meeting.ssafy.com/hooks/uo5tutikbfg1jxb4w95rwg1qxh"'
     - 'CLANG_RESULT="$(sed -n "1,40p" reports/clang_format.txt 2>/dev/null || echo "결과 없음")"'
@@ -78,6 +75,24 @@ notify_mattermost_fw:
       LLM_ICON="$(status_icon "$LLM_HEAD")"
       HEADER_ICON="✅"
       printf '%s\n%s\n%s\n' "$CLANG_HEAD" "$CPPCHECK_HEAD" "$LLM_HEAD" | grep -q '^FAIL' && HEADER_ICON="🚨"
+      CLANG_REASON="$(sed -n '2p' reports/clang_format.txt 2>/dev/null || true)"
+      CPPCHECK_REASON="$(sed -n '2p' reports/cppcheck.txt 2>/dev/null || true)"
+      LLM_REASON="$(sed -n '2p' reports/llm_review.txt 2>/dev/null || true)"
+      FAILED_JOBS_MD=""
+      if printf '%s' "$CLANG_HEAD" | grep -q '^FAIL'; then
+        FAILED_JOBS_MD="${FAILED_JOBS_MD}- **clang_format_fw**: ${CLANG_REASON:-원인 정보 없음}\n"
+      fi
+      if printf '%s' "$CPPCHECK_HEAD" | grep -q '^FAIL'; then
+        FAILED_JOBS_MD="${FAILED_JOBS_MD}- **cppcheck_fw**: ${CPPCHECK_REASON:-원인 정보 없음}\n"
+      fi
+      if printf '%s' "$LLM_HEAD" | grep -q '^FAIL'; then
+        FAILED_JOBS_MD="${FAILED_JOBS_MD}- **llm_review_fw**: ${LLM_REASON:-원인 정보 없음}\n"
+      fi
+      if [ -z "$FAILED_JOBS_MD" ]; then
+        FAILED_JOBS_MD="없음"
+      else
+        FAILED_JOBS_MD="$(printf '%b' "$FAILED_JOBS_MD")"
+      fi
     - |
       MESSAGE=$(cat <<EOF
       #### ${HEADER_ICON} FW CI 결과 리포트
@@ -95,6 +110,9 @@ notify_mattermost_fw:
       | ${CLANG_ICON} 포매팅 | ${CLANG_HEAD} |
       | ${CPPCHECK_ICON} 정적 분석 | ${CPPCHECK_HEAD} |
       | ${LLM_ICON} LLM 분석 | ${LLM_HEAD} |
+
+      ##### ❗ 실패 원인
+      ${FAILED_JOBS_MD}
 
       ##### 🔍 포매팅 상세
       \`\`\`
