@@ -41,7 +41,7 @@ cppcheck_fw:
       - reports/cppcheck.txt
 
 llm_review_fw:
-  extends: .fw_changed_files_c_h
+  extends: .fw_changed_files_review
   stage: analyze
   tags:
     - $RUNNER_TAG

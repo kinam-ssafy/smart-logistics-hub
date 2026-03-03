@@ -6,7 +6,6 @@ llm_summary_fw:
   script:
     - 'mkdir -p reports'
     - 'REPORT_FILE="reports/llm_summary.txt"'
-    - 'COMMIT_TITLE="${CI_COMMIT_TITLE:-}"'
     - 'MODEL="${LLM_SUMMARY_MODEL:-qwen3:8b}"'
     - |
       DIFF_INPUT="$(git diff --no-color --unified=0 origin/$CI_DEFAULT_BRANCH...HEAD -- . | sed -n '1,250p')"
@@ -20,14 +19,11 @@ llm_summary_fw:
           echo "커밋 메시지를 그대로 복사/재배열/축약하지 마라."
           echo "설명, 따옴표, 개행, 불릿 없이 문장만 출력."
           echo
-          echo "[커밋 메시지]"
-          echo "$COMMIT_TITLE"
-          echo
           echo "[git diff]"
           echo "$DIFF_INPUT"
         } | ollama run "$MODEL" --hidethinking 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //; s/ $//' | cut -c1-120)
       fi
-      if [ -z "$LLM_SUMMARY" ] || [ "$LLM_SUMMARY" = "$COMMIT_TITLE" ]; then
+      if [ -z "$LLM_SUMMARY" ]; then
         if [ -n "$DIFF_STATS" ]; then
           LLM_SUMMARY="변경 요약: ${DIFF_STATS}"
         else
@@ -61,7 +57,6 @@ notify_mattermost_fw:
     - 'LLM_HEAD="$(sed -n "1p" reports/llm_review.txt 2>/dev/null || echo "결과 없음")"'
     - 'COMMIT_AUTHOR="${GITLAB_USER_NAME:-unknown}"'
     - 'COMMIT_AUTHOR_EMAIL="${GITLAB_USER_EMAIL:-unknown}"'
-    - 'COMMIT_TITLE="${CI_COMMIT_TITLE:-}"'
     - |
       status_icon() {
         case "$1" in
@@ -101,7 +96,6 @@ notify_mattermost_fw:
       ##### 🧾 커밋 정보
       - **SHA**: \`${CI_COMMIT_SHORT_SHA}\`
       - **작성자**: ${COMMIT_AUTHOR} <${COMMIT_AUTHOR_EMAIL}>
-      - **커밋 메시지**: ${COMMIT_TITLE}
       - **LLM 요약**: ${LLM_SUMMARY}
 
       ##### 📌 검사 요약
