@@ -69,7 +69,7 @@
 #define KWS_IN_SCALE                (0.5847029089927673f)
 #define KWS_IN_ZERO                 (83)
 
-/* stop 클래스 인덱스 (현재 출력 로그 기준으로 11이 stop으로 보임) */
+/* stop 클래스 인덱스 (현재 출력 로그 기준으로 7이 stop으로 보임) */
 #define KWS_STOP_INDEX              (7)
 
 /* stop 점수 임계값: int8 출력이 0 초과면 stop으로 간주 */
