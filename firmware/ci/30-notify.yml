@@ -21,7 +21,15 @@ llm_summary_fw:
           echo
           echo "[git diff]"
           echo "$DIFF_INPUT"
-        } | ollama run "$MODEL" --hidethinking 2>/dev/null | tr '\n' ' ' | sed 's/[[:space:]]\+/ /g' | sed 's/^ //; s/ $//' | cut -c1-120)
+        } | ollama run "$MODEL" --hidethinking 2>/dev/null \
+          | tr '\n' ' ' \
+          | sed 's/[[:space:]]\+/ /g' \
+          | sed 's/^ //; s/ $//' \
+          | sed "s/[\"'*\`]//g" \
+          | cut -c1-50)
+      fi
+      if [ -n "$LLM_SUMMARY" ] && ! printf '%s' "$LLM_SUMMARY" | grep -Eq '[가-힣]'; then
+        LLM_SUMMARY=""
       fi
       if [ -z "$LLM_SUMMARY" ]; then
         if [ -n "$DIFF_STATS" ]; then
@@ -50,7 +58,7 @@ notify_mattermost_fw:
     - 'WEBHOOK_URL="https://meeting.ssafy.com/hooks/uo5tutikbfg1jxb4w95rwg1qxh"'
     - 'CLANG_RESULT="$(sed -n "1,40p" reports/clang_format.txt 2>/dev/null || echo "결과 없음")"'
     - 'CPPCHECK_RESULT="$(sed -n "1,60p" reports/cppcheck.txt 2>/dev/null || echo "결과 없음")"'
-    - 'LLM_RESULT="$(sed -n "1,60p" reports/llm_review.txt 2>/dev/null || echo "결과 없음")"'
+    - 'LLM_RESULT="$(sed -n "1,60p" reports/llm_review.txt 2>/dev/null | sed "s/```/` ` `/g" || echo "결과 없음")"'
     - 'LLM_SUMMARY="$(sed -n "1p" reports/llm_summary.txt 2>/dev/null || echo "결과 없음")"'
     - 'CLANG_HEAD="$(sed -n "1p" reports/clang_format.txt 2>/dev/null || echo "결과 없음")"'
     - 'CPPCHECK_HEAD="$(sed -n "1p" reports/cppcheck.txt 2>/dev/null || echo "결과 없음")"'
@@ -61,6 +69,7 @@ notify_mattermost_fw:
       status_icon() {
         case "$1" in
           PASS*) echo "✅" ;;
+          WARN*) echo "⚠️" ;;
           FAIL*) echo "❌" ;;
           *) echo "➖" ;;
         esac
@@ -70,6 +79,9 @@ notify_mattermost_fw:
       LLM_ICON="$(status_icon "$LLM_HEAD")"
       HEADER_ICON="✅"
       printf '%s\n%s\n%s\n' "$CLANG_HEAD" "$CPPCHECK_HEAD" "$LLM_HEAD" | grep -q '^FAIL' && HEADER_ICON="🚨"
+      if [ "$HEADER_ICON" = "✅" ] && printf '%s' "$LLM_HEAD" | grep -q '^WARN'; then
+        HEADER_ICON="⚠️"
+      fi
       CLANG_REASON="$(sed -n '2p' reports/clang_format.txt 2>/dev/null || true)"
       CPPCHECK_REASON="$(sed -n '2p' reports/cppcheck.txt 2>/dev/null || true)"
       LLM_REASON="$(sed -n '2p' reports/llm_review.txt 2>/dev/null || true)"

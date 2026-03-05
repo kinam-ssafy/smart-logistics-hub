@@ -60,10 +60,12 @@ llm_review_fw:
       fi
     - |
       HAS_ISSUE=0
-      : > "$REPORT_FILE"
+      ISSUE_COUNT=0
+      DETAIL_FILE="reports/llm_review_details.txt"
+      : > "$DETAIL_FILE"
       while IFS= read -r file; do
         [ -z "$file" ] && continue
-        RESULT=$({
+        RAW_RESULT=$({
           echo "너는 임베디드 C 코드 리뷰어다."
           echo "반드시 한국어로만 답해라."
           echo "코드 설명/요약은 금지한다."
@@ -75,19 +77,34 @@ llm_review_fw:
           cat "$file"
         } | ollama run "$MODEL" --hidethinking | sed '/^[[:space:]]*$/d')
 
+        RESULT=$(printf '%s\n' "$RAW_RESULT" \
+          | sed -E 's/^[[:space:]]*[0-9]+[.)][[:space:]]*//' \
+          | sed '/^```/d' \
+          | grep -E '^[^|]+\|[^|]+\|.+' \
+          | grep -Ev '^(심각도|중요성|---)[[:space:]]*\|' \
+          || true)
+
         if [ -n "$RESULT" ]; then
+          FILE_ISSUES=$(printf '%s\n' "$RESULT" | sed '/^[[:space:]]*$/d' | wc -l | tr -d ' ')
+          ISSUE_COUNT=$((ISSUE_COUNT + FILE_ISSUES))
           HAS_ISSUE=1
           {
             echo "===== $file ====="
             printf "%s\n" "$RESULT"
             echo
-          } | tee -a "$REPORT_FILE"
+          } >> "$DETAIL_FILE"
         fi
       done <<EOF
       $CHANGED_FILES
       EOF
       if [ "$HAS_ISSUE" -eq 0 ]; then
         printf "PASS\nLLM 이슈 없음\n" | tee "$REPORT_FILE"
+      else
+        {
+          echo "WARN"
+          echo "LLM 이슈 ${ISSUE_COUNT}건"
+          cat "$DETAIL_FILE"
+        } | tee "$REPORT_FILE"
       fi
   artifacts:
     when: always

@@ -30,7 +30,7 @@ clang_format_fw:
       $CHANGED_FILES
       EOF
     - |
-      if git diff --exit-code origin/$CI_DEFAULT_BRANCH...HEAD -- $CHANGED_FILES; then
+      if git diff --exit-code -- $CHANGED_FILES; then
         printf "PASS\n포맷 이슈 없음\n" > "$REPORT_FILE"
       else
         {

@@ -5,20 +5,22 @@ stages:
   - notify
 
 variables:
-  FW_AP: "firmware/stm32h723_fw/src/ap"
-  FW_COMMON: "firmware/stm32h723_fw/src/common"
-  FW_HW: "firmware/stm32h723_fw/src/hw"
-  FW_IOC: "firmware/stm32h723_fw/src/lib/cube_h723/cube_h723.ioc"
+  FW_SRC: "firmware/smartspeaker-fw/src"
+  FW_CMAKE: "firmware/smartspeaker-fw/CMakeLists.txt"
+  FW_PRJ_CONF: "firmware/smartspeaker-fw/prj.conf"
+  FW_TLS_CONF: "firmware/smartspeaker-fw/overlay-tls.conf"
+  FW_TLS_OFFLOAD_CONF: "firmware/smartspeaker-fw/overlay-tls-offload.conf"
   RUNNER_TAG: "wooshh-mac-mini"
 
 .fw_changed_files_c_h:
   before_script:
     - >
       CHANGED_FILES=$(git diff --name-only origin/$CI_DEFAULT_BRANCH...HEAD --
-      $FW_AP $FW_COMMON $FW_HW | grep -E '\.(c|h)$' || true)
+      $FW_SRC | grep -E '\.(c|h)$' || true)
 
 .fw_changed_files_review:
   before_script:
     - >
       CHANGED_FILES=$(git diff --name-only origin/$CI_DEFAULT_BRANCH...HEAD --
-      $FW_AP $FW_COMMON $FW_HW $FW_IOC | grep -E '\.(c|h)$|\.ioc$' || true)
+      $FW_SRC $FW_CMAKE $FW_PRJ_CONF $FW_TLS_CONF $FW_TLS_OFFLOAD_CONF |
+      grep -E '\.(c|h)$|(^|/)CMakeLists\.txt$|\.conf$' || true)
