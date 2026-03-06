@@ -3,6 +3,7 @@
 
 #include <string.h>
 
+#include "audio/audio.h"
 #include "net/http_client.h"
 #include "net/mqtt_client.h"
 
@@ -71,13 +72,29 @@ void mqtt_test() {
   }
 }
 
+static void audio_test(){
+  struct audio_app audio;
+
+  if (!audio_app_init(&audio)) {
+    LOG_ERR("audio init failed");
+    return;
+  }
+
+  if (!audio_run_streaming(&audio)) {
+    LOG_ERR("audio streaming failed");
+    return;
+  }
+}
+
 int main(void) {
+
   LOG_INF("Boot");
   k_sleep(K_SECONDS(2));
 
   // http_get_test();
-  app_mqtt_set_message_handler(mqtt_message_handler);
-  mqtt_test();
+  // app_mqtt_set_message_handler(mqtt_message_handler);
+  // mqtt_test();
+  audio_test();
 
   return 0;
 }
