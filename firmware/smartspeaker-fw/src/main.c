@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "audio/audio.h"
+#include "gpio/button/button.h"
 #include "net/http_client.h"
 #include "net/mqtt_client.h"
 
@@ -91,10 +92,18 @@ int main(void) {
   LOG_INF("Boot");
   k_sleep(K_SECONDS(2));
 
+  if (!button_led_init()) {
+    LOG_ERR("button init failed");
+  }
+
   // http_get_test();
   // app_mqtt_set_message_handler(mqtt_message_handler);
   // mqtt_test();
-  audio_test();
+  // audio_test();
+
+  while (1) {
+    k_sleep(K_SECONDS(1));
+  }
 
   return 0;
 }

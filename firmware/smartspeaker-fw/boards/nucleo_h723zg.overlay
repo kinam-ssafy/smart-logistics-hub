@@ -16,6 +16,15 @@
 		i2s-tx = &sai1_a;
 		i2s-rx = &sai1_b;
 		sw1 = &user_button;
+		sw2 = &ext_button0;
+	};
+
+	gpio_keys {
+		ext_button0: ext_button0 {
+			gpios = <&gpioc 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "EXT BTN D2";
+			zephyr,code = <0x0>;
+		};
 	};
 };
 
