@@ -69,3 +69,33 @@ git config core.hooksPath .githooks
 검사 대상:
 - 커밋 메시지 첫 줄이 아래 형식이어야 함
 - `<type>(FW|IOT): <summary>`
+
+## CI 기준 포매팅 (clang-format)
+
+현재 파이프라인은 아래 파일만 포매팅 검사합니다.
+- 대상 경로: `firmware/smartspeaker-fw/src`
+- 대상 확장자: `.c`, `.h`
+- 방식: 변경된 파일에 `clang-format -i` 적용 후 diff가 남으면 실패
+
+사전 준비:
+
+```bash
+clang-format --version
+```
+
+CI와 동일하게 "변경된 파일만" 포매팅:
+
+```bash
+DEFAULT_BRANCH=$(git remote show origin | sed -n '/HEAD branch/s/.*: //p')
+CHANGED_FILES=$(git diff --name-only origin/$DEFAULT_BRANCH...HEAD -- firmware/smartspeaker-fw/src | grep -E '\.(c|h)$' || true)
+
+[ -z "$CHANGED_FILES" ] && echo "포맷 대상 없음" && exit 0
+printf '%s\n' "$CHANGED_FILES" | xargs -r clang-format -i
+git diff -- $CHANGED_FILES
+```
+
+전체 `.c/.h` 파일 일괄 포매팅:
+
+```bash
+find firmware/smartspeaker-fw/src -type f \( -name '*.c' -o -name '*.h' \) -print0 | xargs -0 clang-format -i
+```

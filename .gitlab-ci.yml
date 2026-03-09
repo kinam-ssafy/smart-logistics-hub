@@ -9,7 +9,8 @@
 workflow:
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes: *fw_changes
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "web"'
       when: always
     - when: never
 
@@ -22,3 +23,11 @@ include:
     rules: *fw_include_rules
   - local: 'firmware/ci/30-notify.yml'
     rules: *fw_include_rules
+
+fw_noop_when_no_changes:
+  script:
+    - 'echo "No firmware CI targets changed. Skipping firmware pipeline jobs."'
+  rules:
+    - changes: *fw_changes
+      when: never
+    - when: always
