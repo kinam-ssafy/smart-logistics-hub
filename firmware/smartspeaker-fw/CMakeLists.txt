@@ -17,4 +17,10 @@ project(smart_speaker)
 FILE(GLOB app_sources src/*.c)
 FILE(GLOB app_audio_sources src/audio/*.c)
 FILE(GLOB app_net_sources src/net/*.c)
-target_sources(app PRIVATE ${app_sources} ${app_audio_sources} ${app_net_sources})
+FILE(GLOB_RECURSE app_gpio_sources src/gpio/*.c)
+target_sources(app PRIVATE
+  ${app_sources}
+  ${app_audio_sources}
+  ${app_net_sources}
+  ${app_gpio_sources}
+)

@@ -20,6 +20,8 @@ cppcheck_fw:
         --enable=warning,performance,portability \
         --inconclusive \
         --inline-suppr \
+        -D'DT_ALIAS(...)=0' \
+        -D'DT_NODE_HAS_STATUS_OKAY(...)=1' \
         -D'DT_NODE_HAS_STATUS(...)=1' \
         --suppress=missingIncludeSystem \
         --suppress=unusedFunction \
@@ -111,3 +113,4 @@ llm_review_fw:
     when: always
     paths:
       - reports/llm_review.txt
+
