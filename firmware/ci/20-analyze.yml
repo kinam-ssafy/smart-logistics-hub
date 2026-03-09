@@ -20,6 +20,7 @@ cppcheck_fw:
         --enable=warning,performance,portability \
         --inconclusive \
         --inline-suppr \
+        -D'DT_NODE_HAS_STATUS(...)=1' \
         --suppress=missingIncludeSystem \
         --suppress=unusedFunction \
         --error-exitcode=2 \

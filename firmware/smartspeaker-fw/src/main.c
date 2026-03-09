@@ -72,7 +72,7 @@ void mqtt_test() {
   }
 }
 
-static void audio_test(){
+static void audio_test() {
   struct audio_app audio;
 
   if (!audio_app_init(&audio)) {
