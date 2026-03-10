@@ -1,0 +1,67 @@
+/*
+ * STM32H723ZG Audio Overlay
+ *
+ * TX: PE6 -> MAX98357A DIN
+ * RX: PE3 <- INMP441 SD
+ *
+ * Shared clocks
+ *   PE5 -> BCLK
+ *   PE4 -> LRCLK / WS
+ *
+ * MCLK (PE2) not used
+ */
+
+/ {
+	aliases {
+		i2s-tx = &sai1_a;
+		i2s-rx = &sai1_b;
+		sw1 = &user_button;
+		sw2 = &ext_button0;
+	};
+
+	gpio_keys {
+		ext_button0: ext_button0 {
+			gpios = <&gpioc 3 (GPIO_PULL_UP | GPIO_ACTIVE_LOW)>;
+			label = "EXT BTN D2";
+			zephyr,code = <0x0>;
+		};
+	};
+};
+
+/* ---------- SAI1 TX (Speaker / MAX98357A) ---------- */
+
+&sai1_a {
+	pinctrl-0 = <&sai1_sd_a_pe6
+		     &sai1_fs_a_pe4
+		     &sai1_sck_a_pe5>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	dma-names = "tx";
+};
+
+/* ---------- SAI1 RX (Microphone / INMP441) ---------- */
+
+&sai1_b {
+	/* Only data pin; clocks come from sai1_a */
+	pinctrl-0 = <&sai1_sd_b_pe3>;
+	pinctrl-names = "default";
+
+	status = "okay";
+
+	dma-names = "rx";
+
+	/* share clock with sai1_a */
+	synchronous;
+};
+
+/* ---------- DMA ---------- */
+
+&dma1 {
+	status = "okay";
+};
+
+&dmamux1 {
+	status = "okay";
+};
