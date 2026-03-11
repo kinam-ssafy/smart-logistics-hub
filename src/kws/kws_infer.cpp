@@ -13,7 +13,7 @@
 
 namespace {
 
-constexpr int kTensorArenaSize = 96 * 1024;
+constexpr int kTensorArenaSize = 30 * 1024;
 alignas(16) static uint8_t tensor_arena[kTensorArenaSize];
 
 const tflite::Model *model = nullptr;

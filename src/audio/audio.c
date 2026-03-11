@@ -13,18 +13,20 @@
 #include "audio.h"
 #include "audio_internal.h"
 #include "config.h"
+#include "voice_promptWE.h"
 
 #define PROMPT_CAPTURE_WINDOW_MS 500
 #define PROMPT_CAPTURE_MAX_SAMPLES                                              \
   ((SAMPLE_FREQUENCY * PROMPT_CAPTURE_WINDOW_MS) / 1000U)
 #define PROMPT_CAPTURE_PROGRESS_INTERVAL_SAMPLES                                  \
   ((SAMPLE_FREQUENCY + 3U) / 4U)
-#define PROMPT_PLAY_REPEAT_COUNT 10U
+#define PROMPT_PLAY_REPEAT_COUNT 5U
 
 typedef enum {
   PROMPT_STATE_IDLE = 0,
   PROMPT_STATE_RECORDING,
-  PROMPT_STATE_PLAYING,
+  PROMPT_STATE_PRESET_PLAYING,
+  PROMPT_STATE_CAPTURE_PLAYING,
 } audio_prompt_state_t;
 
 static volatile bool prompt_pending;
@@ -32,6 +34,7 @@ static volatile bool prompt_active;
 static audio_prompt_state_t prompt_state;
 static int16_t prompt_capture_buffer[PROMPT_CAPTURE_MAX_SAMPLES];
 static uint32_t prompt_capture_count;
+static uint32_t prompt_recorded_len;
 static const int16_t *prompt_src_ptr;
 static uint32_t prompt_src_len;
 static uint32_t prompt_src_index;
@@ -45,6 +48,7 @@ static void audio_prompt_start(void) {
   prompt_active = true;
   prompt_state = PROMPT_STATE_RECORDING;
   prompt_capture_count = 0U;
+  prompt_recorded_len = 0U;
   prompt_src_len = 0U;
   prompt_src_ptr = NULL;
   prompt_src_index = 0U;
@@ -85,6 +89,20 @@ static void audio_prompt_fill_block(int16_t *dst, uint32_t dst_samples) {
       }
 
       if (prompt_src_index >= prompt_src_len) {
+        if (prompt_state == PROMPT_STATE_PRESET_PLAYING &&
+            prompt_recorded_len > 0U) {
+          prompt_state = PROMPT_STATE_CAPTURE_PLAYING;
+          prompt_src_ptr = prompt_capture_buffer;
+          prompt_src_len = prompt_recorded_len;
+          prompt_src_sample_rate = SAMPLE_FREQUENCY;
+          prompt_src_index = 0U;
+          prompt_repeat_remaining = PROMPT_PLAY_REPEAT_COUNT;
+          prompt_resample_accum = 0U;
+          printk("prompt: playback_switch to captured len=%u repeat=%u\n",
+                 prompt_src_len, PROMPT_PLAY_REPEAT_COUNT);
+          continue;
+        }
+
         if (prompt_repeat_remaining > 1U) {
           prompt_repeat_remaining--;
           prompt_src_index = 0U;
@@ -229,16 +247,30 @@ bool audio_run_streaming(struct audio_app *app, audio_capture_hook_t capture_hoo
       }
 
       if (prompt_capture_count >= PROMPT_CAPTURE_MAX_SAMPLES) {
-        prompt_state = PROMPT_STATE_PLAYING;
-        prompt_src_ptr = prompt_capture_buffer;
-        prompt_src_len = prompt_capture_count;
-        prompt_src_sample_rate = SAMPLE_FREQUENCY;
-        prompt_src_index = 0U;
-        prompt_repeat_remaining = PROMPT_PLAY_REPEAT_COUNT;
-        prompt_resample_accum = 0U;
-        prompt_last_play_samples = 0U;
-        printk("prompt: playback_start len=%u repeat=%u\n", prompt_src_len,
-               PROMPT_PLAY_REPEAT_COUNT);
+        prompt_recorded_len = prompt_capture_count;
+
+        if (voice_prompt_pcm_len > 0U) {
+          prompt_state = PROMPT_STATE_PRESET_PLAYING;
+          prompt_src_ptr = voice_prompt_pcm;
+          prompt_src_len = voice_prompt_pcm_len;
+          prompt_src_sample_rate = voice_prompt_pcm_sample_rate;
+          prompt_repeat_remaining = 1U;
+          prompt_src_index = 0U;
+          prompt_resample_accum = 0U;
+          prompt_last_play_samples = 0U;
+          printk("prompt: preset_start len=%u\n", prompt_src_len);
+        } else {
+          prompt_state = PROMPT_STATE_CAPTURE_PLAYING;
+          prompt_src_ptr = prompt_capture_buffer;
+          prompt_src_len = prompt_capture_count;
+          prompt_src_sample_rate = SAMPLE_FREQUENCY;
+          prompt_src_index = 0U;
+          prompt_repeat_remaining = PROMPT_PLAY_REPEAT_COUNT;
+          prompt_resample_accum = 0U;
+          prompt_last_play_samples = 0U;
+          printk("prompt: playback_start len=%u repeat=%u\n", prompt_src_len,
+                 PROMPT_PLAY_REPEAT_COUNT);
+        }
       }
     }
 
