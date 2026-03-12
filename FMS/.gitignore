@@ -1,0 +1,38 @@
+# Rust 빌드 산출물
+/target/
+Cargo.lock
+
+# 환경 변수
+.env
+.env.*
+
+# IDE
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Next.js 빌드 산출물
+web/.next/
+web/out/
+web/.turbo/
+web/.swc/
+
+# 의존성
+web/node_modules/
+
+# 테스트 커버리지
+web/coverage/
+
+# 로컬 환경 변수
+web/.env.local
+web/.env.*.local
+
+# 레퍼런스 이미지 (배포 불필요)
+web/example_isometric.jpg
+web/example_isometric2.png
+web/example_isometric3.png
+web/giraffe_bot.png

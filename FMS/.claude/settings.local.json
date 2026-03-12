@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS\" && mkdir -p server db web)",
+      "Bash(ls -la \"C:\\\\Users\\\\SSAFY\\\\Desktop\\\\pjt\\\\S14P21A604\\\\FMS\\\\web\\\\\" 2>/dev/null || ls -la \"/c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web/\" 2>/dev/null || echo \"Directory path needs conversion\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | grep \"npm error\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | tail -5)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm run build 2>&1)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | grep \"npm error\" | head -10)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && mv next.config.ts next.config.mjs)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && rm -rf .next)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && sed -i 's/<meshToonMaterial/<meshLambertMaterial/g; s/<\\\\/meshToonMaterial>/<\\\\/meshLambertMaterial>/g' components/scene/objects/Cart.tsx components/scene/objects/Floor.tsx components/scene/objects/GiraffeBot.tsx components/scene/objects/Shelf.tsx components/scene/objects/Tote.tsx)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && grep -n \"meshLambertMaterial\\\\|meshToonMaterial\\\\|meshStandardMaterial\\\\|meshBasicMaterial\" components/scene/objects/*.tsx | head -50)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && sed -i 's/<meshLambertMaterial/<meshStandardMaterial roughness={1} metalness={0}/g' components/scene/objects/Cart.tsx components/scene/objects/Floor.tsx components/scene/objects/GiraffeBot.tsx components/scene/objects/Shelf.tsx components/scene/objects/Tote.tsx components/scene/objects/Wall.tsx)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && node -e \"const v = require\\('./node_modules/@react-three/drei/package.json'\\); console.log\\(v.version\\)\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && rm -rf .next && echo \"done\")"
+    ]
+  }
+}
