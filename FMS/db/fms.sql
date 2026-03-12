@@ -6,13 +6,20 @@
 --   Unity 공간 (Y-up): position_x / position_z  (바닥 평면 = X/Z)
 --   ROS2 / proto 공간:  x / y                    (바닥 평면 = X/Y)
 --   변환: ros_x = unity_x − origin_x,  ros_y = unity_z − origin_y
+--         (origin 값은 고정 하드코딩, PGM/YAML 기준)
 --
 -- 계층 구조:
+--   simulation_sessions (시뮬레이션 세션)
+--     └─ orders / order_lines          ← WMS 주문
+--     └─ missions / mission_nodes      ← 로봇 미션
+--     └─ cart_status_log               ← 로봇 상태 이력
+--
 --   category (A~G, 7개 구역)
---     └─ shelves (256개, 선반 1개 = SKU 1종 고정)
---          └─ shelf_slot_waypoints (1280개, 선반당 5열의 로봇 접근 좌표)
---          └─ totes (6400개, 선반당 25개: 5층 × 5열, quantity 포함)
---               └─ 색상: floor×slot → tote_color_map 조인 (totes에 중복 저장 안 함)
+--     └─ items (256종)
+--          └─ shelves (256개, 1선반 = 1 SKU)
+--               └─ shelf_slot_waypoints (1280개, Unity + ROS2 좌표)
+--               └─ totes (6400개, 5층 × 5열, quantity 포함)
+--                    └─ 색상: tote_color_map 조인
 --
 -- 선반 구성:
 --   A(음식/음료) 64 | B(주방/식기) 48 | C(전자기기) 32
@@ -67,6 +74,28 @@ INSERT INTO tote_color_map VALUES
 
 
 -- =============================================================
+-- 0-C. simulation_sessions — 시뮬레이션 세션 관리
+--      DT 시나리오별 파라미터 + 결과를 세션 단위로 보존.
+--      운영 테이블(missions, cart_status_log 등)은 session_id FK로 연결.
+-- =============================================================
+CREATE TABLE simulation_sessions (
+    session_id      SERIAL       PRIMARY KEY,
+    name            VARCHAR(200) NOT NULL,
+    -- 예) "로봇 10대, 초당 주문 10개, 30분"
+    description     TEXT,
+    params          JSONB        NOT NULL DEFAULT '{}',
+    -- 예) {"robot_count": 10, "order_rate_per_sec": 10, "duration_min": 30}
+    result_summary  JSONB,
+    -- 시뮬 종료 시 집계. 예) {"total_orders": 1800, "avg_fulfillment_sec": 45.2,
+    --   "total_missions": 520, "failed_missions": 3, "avg_battery_at_end": 62.5}
+    status          VARCHAR(20)  NOT NULL DEFAULT 'RUNNING'
+        CHECK (status IN ('RUNNING', 'COMPLETED', 'ABORTED')),
+    started_at      TIMESTAMP    NOT NULL DEFAULT NOW(),
+    finished_at     TIMESTAMP
+);
+
+
+-- =============================================================
 -- 1. items — 상품 마스터 (256종)
 --    선반 1개당 1 SKU 고정.
 --    quantity_per_tote: Tote 1개의 기본 재고 수량 (0 허용: 품절 상태 표현 가능)
@@ -111,14 +140,15 @@ CREATE INDEX idx_shelves_item_id  ON shelves (item_id);
 -- =============================================================
 -- 2-B. shelf_slot_waypoints — 슬롯(열)별 로봇 접근 좌표 (1280개)
 --      선반당 5열, 열마다 로봇이 서야 할 위치가 다름.
---      shelf_slot_waypoints.json 데이터를 여기에 적재.
---      좌표계: Unity (X/Z)
+--      Unity 좌표 + ROS2 변환 좌표를 함께 저장 (origin 하드코딩 기준).
 -- =============================================================
 CREATE TABLE shelf_slot_waypoints (
     shelf_id     INT   NOT NULL REFERENCES shelves(shelf_id),
     slot_index   INT   NOT NULL CHECK (slot_index BETWEEN 1 AND 5),
     waypoint_x   FLOAT NOT NULL,  -- Unity X
     waypoint_z   FLOAT NOT NULL,  -- Unity Z
+    ros_x        FLOAT NOT NULL DEFAULT 0,  -- ROS2 X (= waypoint_x − origin_x)
+    ros_y        FLOAT NOT NULL DEFAULT 0,  -- ROS2 Y (= waypoint_z − origin_y)
     PRIMARY KEY (shelf_id, slot_index)
 );
 
@@ -126,8 +156,37 @@ CREATE INDEX idx_shelf_slot_waypoints_shelf_id ON shelf_slot_waypoints (shelf_id
 
 
 -- =============================================================
+-- 2-C. map_zones — 맵 내 특수 구역 좌표
+--      보충/반출/충전/휴먼에러 등 로봇이 방문해야 하는 구역.
+--      FMS가 미션 노드 생성 시 좌표를 여기서 조회.
+-- =============================================================
+CREATE TABLE map_zones (
+    zone_id        SERIAL       PRIMARY KEY,
+    zone_type      VARCHAR(30)  NOT NULL
+        CHECK (zone_type IN (
+            'RESTOCK',        -- 재고 보충 구역 (카테고리별)
+            'HUMAN_ASSIST',   -- 휴먼 에러 처리 구역
+            'DROPOFF',        -- 반출 구역
+            'CHARGE',         -- 충전 구역
+            'STANDBY'         -- 대기 구역
+        )),
+    name           VARCHAR(100) NOT NULL,
+    -- 예) "A구역 보충대", "충전소 1", "반출구 동쪽"
+    category_code  CHAR(1)      REFERENCES categories(category_code),
+    -- RESTOCK일 때만 사용 (어떤 카테고리의 보충 구역인지), 나머지는 NULL
+    waypoint_x     FLOAT        NOT NULL,  -- Unity X
+    waypoint_z     FLOAT        NOT NULL,  -- Unity Z
+    ros_x          FLOAT        NOT NULL,  -- ROS2 X
+    ros_y          FLOAT        NOT NULL   -- ROS2 Y
+);
+
+CREATE INDEX idx_map_zones_type ON map_zones (zone_type);
+CREATE INDEX idx_map_zones_category ON map_zones (category_code);
+
+
+-- =============================================================
 -- 3. carts — 로봇 카트 레지스트리
---    cart_id: SERIAL (INT). gRPC 레이어에서 cart_id.to_string() 으로 변환.
+--    cart_id: SERIAL (INT). proto에서도 int32.
 --    좌표계: ROS2 (x/y)
 -- =============================================================
 CREATE TABLE carts (
@@ -135,9 +194,15 @@ CREATE TABLE carts (
     current_x          FLOAT        NOT NULL DEFAULT 0,  -- ROS2 x
     current_y          FLOAT        NOT NULL DEFAULT 0,  -- ROS2 y
     current_yaw        FLOAT        NOT NULL DEFAULT 0,
-    state              VARCHAR(30)  NOT NULL DEFAULT 'CART_STATE_IDLE',
-    -- CART_STATE_IDLE | CART_STATE_MOVING | CART_STATE_AVOIDING
-    -- CART_STATE_WORKING | CART_STATE_CHARGING | CART_STATE_ERROR
+    state              VARCHAR(30)  NOT NULL DEFAULT 'CART_STATE_IDLE'
+        CHECK (state IN (
+            'CART_STATE_IDLE',
+            'CART_STATE_MOVING',
+            'CART_STATE_AVOIDING',
+            'CART_STATE_WORKING',
+            'CART_STATE_CHARGING',
+            'CART_STATE_ERROR'
+        )),
     battery_level      FLOAT        NOT NULL DEFAULT 100.0,
     current_mission_id VARCHAR(100),
     created_at         TIMESTAMP    NOT NULL DEFAULT NOW(),
@@ -148,7 +213,7 @@ CREATE TABLE carts (
 -- =============================================================
 -- 4. totes — Tote 레지스트리 (6400개)
 --    선반당 25개: floor 1~5 × slot 1~5
---    color는 tote_color_map(floor_level, slot_index) 조인으로 조회 (중복 저장 없음)
+--    color는 tote_color_map(floor_level, slot_index) 조인으로 조회
 --    barcode = proto MissionNode.target_item
 --    quantity: 재고 수량 (0 허용, 초기값 = items.quantity_per_tote)
 -- =============================================================
@@ -161,8 +226,8 @@ CREATE TABLE totes (
     floor_level   INT          NOT NULL CHECK (floor_level BETWEEN 1 AND 5),
     slot_index    INT          NOT NULL CHECK (slot_index  BETWEEN 1 AND 5),
     quantity      INT          NOT NULL DEFAULT 0 CHECK (quantity >= 0),
-    status        VARCHAR(20)  NOT NULL DEFAULT 'ON_SHELF',
-    -- ON_SHELF | IN_TRANSIT | ON_PALETTE | EMPTY
+    status        VARCHAR(20)  NOT NULL DEFAULT 'ON_SHELF'
+        CHECK (status IN ('ON_SHELF', 'IN_TRANSIT', 'ON_PALETTE', 'EMPTY')),
     held_by_cart  INT          REFERENCES carts(cart_id),
     updated_at    TIMESTAMP    NOT NULL DEFAULT NOW(),
     UNIQUE (shelf_id, floor_level, slot_index),
@@ -196,6 +261,8 @@ SELECT
     s.position_z,
     w.waypoint_x,
     w.waypoint_z,
+    w.ros_x,
+    w.ros_y,
     i.item_id,
     i.sku,
     i.name         AS item_name,
@@ -213,27 +280,81 @@ LEFT JOIN shelf_slot_waypoints w  ON t.shelf_id    = w.shelf_id
 
 
 -- =============================================================
--- 5. missions — 미션 레코드 (proto MissionCommand 기반)
+-- 5. orders — WMS 주문 (시뮬레이션 목데이터 주입 대상)
+--    업계 표준: order → order_lines (주문 헤더-라인 구조)
+--    session_id로 시뮬레이션 세션에 종속.
+-- =============================================================
+CREATE TABLE orders (
+    order_id      SERIAL       PRIMARY KEY,
+    session_id    INT          NOT NULL REFERENCES simulation_sessions(session_id),
+    order_number  VARCHAR(50)  UNIQUE NOT NULL,
+    -- 형식: "ORD-{YYYYMMDD}-{seq:04d}"  예) "ORD-20260312-0001"
+    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'PROCESSING', 'FULFILLED', 'CANCELLED')),
+    priority      INT          NOT NULL DEFAULT 0,
+    -- 0=일반, 1=긴급 등 (향후 확장 가능)
+    created_at    TIMESTAMP    NOT NULL DEFAULT NOW(),
+    assigned_at   TIMESTAMP,
+    -- FMS가 이 주문을 미션으로 변환한 시각
+    -- 대기 시간 = assigned_at - created_at
+    fulfilled_at  TIMESTAMP
+);
+
+CREATE INDEX idx_orders_session_id ON orders (session_id);
+CREATE INDEX idx_orders_status     ON orders (status);
+
+
+-- =============================================================
+-- 5-B. order_lines — 주문 라인 (주문당 복수 상품)
+--      item_id로 어떤 상품을, quantity로 얼마나 요청했는지 기록.
+-- =============================================================
+CREATE TABLE order_lines (
+    line_id       SERIAL       PRIMARY KEY,
+    order_id      INT          NOT NULL REFERENCES orders(order_id),
+    item_id       INT          NOT NULL REFERENCES items(item_id),
+    quantity      INT          NOT NULL CHECK (quantity > 0),
+    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'ALLOCATED', 'PICKED', 'FULFILLED')),
+    allocated_tote_id  INT     REFERENCES totes(tote_id)
+    -- FMS가 피킹 대상 Tote를 배정하면 여기에 기록
+);
+
+CREATE INDEX idx_order_lines_order_id ON order_lines (order_id);
+CREATE INDEX idx_order_lines_item_id  ON order_lines (item_id);
+CREATE INDEX idx_order_lines_status   ON order_lines (status);
+
+
+-- =============================================================
+-- 6. missions — 미션 레코드 (proto MissionCommand 기반)
+--    session_id: 어떤 시뮬레이션 세션의 미션인지
+--    order_id: 어떤 주문으로 인해 생성된 미션인지 (NULL 가능: 충전/리밸런싱 등)
 -- =============================================================
 CREATE TABLE missions (
-    mission_id    VARCHAR(100) PRIMARY KEY,
-    cart_id       INT          NOT NULL REFERENCES carts(cart_id),
-    command_type  VARCHAR(20)  NOT NULL DEFAULT 'CMD_MISSION',
-    -- CMD_MISSION | CMD_ESTOP | CMD_RESUME
-    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
-    -- PENDING | IN_PROGRESS | COMPLETED | FAILED | ABORTED
+    mission_id         VARCHAR(100) PRIMARY KEY,
+    session_id         INT          NOT NULL REFERENCES simulation_sessions(session_id),
+    cart_id            INT          NOT NULL REFERENCES carts(cart_id),
+    order_id           INT          REFERENCES orders(order_id),
+    parent_mission_id  VARCHAR(100) REFERENCES missions(mission_id),
+    -- 예외 발생으로 파생된 미션일 경우, 원래 미션 ID 참조
+    -- 예) 피킹 실패 → 휴먼 에러 처리 미션, NULL이면 최초 배정 미션
+    command_type  VARCHAR(20)  NOT NULL DEFAULT 'CMD_MISSION'
+        CHECK (command_type IN ('CMD_MISSION', 'CMD_ESTOP', 'CMD_RESUME')),
+    status        VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'ABORTED')),
     created_at    TIMESTAMP    NOT NULL DEFAULT NOW(),
     started_at    TIMESTAMP,
     completed_at  TIMESTAMP
 );
 
-CREATE INDEX idx_missions_cart_id ON missions (cart_id);
-CREATE INDEX idx_missions_status  ON missions (status);
+CREATE INDEX idx_missions_session_id ON missions (session_id);
+CREATE INDEX idx_missions_cart_id    ON missions (cart_id);
+CREATE INDEX idx_missions_order_id   ON missions (order_id);
+CREATE INDEX idx_missions_status     ON missions (status);
 
 
 -- =============================================================
--- 6. mission_nodes — 미션 노드 (proto MissionNode 기반)
---    target_x/y: ROS2 좌표계 (shelf_slot_map_coords에서 변환된 값)
+-- 7. mission_nodes — 미션 노드 (proto MissionNode 기반)
+--    target_x/y: ROS2 좌표계
 -- =============================================================
 CREATE TABLE mission_nodes (
     node_id         VARCHAR(100) PRIMARY KEY,
@@ -241,18 +362,33 @@ CREATE TABLE mission_nodes (
     sequence_order  INT          NOT NULL,
     target_x        FLOAT        NOT NULL,  -- ROS2 x
     target_y        FLOAT        NOT NULL,  -- ROS2 y
-    action          VARCHAR(30)  NOT NULL,
-    -- ACTION_NONE | ACTION_PICKUP | ACTION_DROPOFF
-    -- ACTION_CHARGE | ACTION_HUMAN_ASSIST | ACTION_RESTOCK
+    action          VARCHAR(30)  NOT NULL
+        CHECK (action IN (
+            'ACTION_NONE',
+            'ACTION_PICKUP',
+            'ACTION_DROPOFF',
+            'ACTION_CHARGE',
+            'ACTION_HUMAN_ASSIST',
+            'ACTION_RESTOCK'
+        )),
     target_item     VARCHAR(60),
     -- totes.barcode 값 (FK 아님: 미션 생성 시점 유연성 확보)
     target_quantity INT          NOT NULL DEFAULT 1,
     target_floor    INT          NOT NULL DEFAULT 0,
-    status          VARCHAR(20)  NOT NULL DEFAULT 'PENDING',
-    -- PENDING | IN_PROGRESS | COMPLETED | FAILED | SKIPPED
-    result          VARCHAR(30),
-    -- RESULT_UNKNOWN | RESULT_SUCCESS | RESULT_FAILED_GENERIC
-    -- RESULT_PICKUP_FAILED | RESULT_PATH_BLOCKED
+    status          VARCHAR(20)  NOT NULL DEFAULT 'PENDING'
+        CHECK (status IN ('PENDING', 'IN_PROGRESS', 'COMPLETED', 'FAILED', 'SKIPPED')),
+    result          VARCHAR(30)
+        CHECK (result IS NULL OR result IN (
+            'RESULT_UNKNOWN',
+            'RESULT_SUCCESS',
+            'RESULT_FAILED_GENERIC',
+            'RESULT_PICKUP_FAILED',
+            'RESULT_PATH_BLOCKED'
+        )),
+    arrived_at      TIMESTAMP,
+    -- 로봇이 목표 좌표에 도착한 시각
+    -- 이동 시간 = arrived_at - 이전 노드.processed_at
+    -- 작업 시간 = processed_at - arrived_at
     processed_at    TIMESTAMP,
     UNIQUE (mission_id, sequence_order)
 );
@@ -261,12 +397,14 @@ CREATE INDEX idx_mission_nodes_mission_id ON mission_nodes (mission_id);
 
 
 -- =============================================================
--- 7. cart_status_log — 카트 상태 이력 (이벤트 소싱 / 경로 재현)
+-- 8. cart_status_log — 카트 상태 이력 (이벤트 소싱 / 경로 재현)
+--    session_id로 세션별 이력 분리.
 --    좌표계: ROS2 (x/y)
 -- =============================================================
 CREATE TABLE cart_status_log (
     log_id              BIGSERIAL   PRIMARY KEY,
-    cart_id             INT         NOT NULL,
+    session_id          INT         NOT NULL REFERENCES simulation_sessions(session_id),
+    cart_id             INT         NOT NULL REFERENCES carts(cart_id),
     x                   FLOAT       NOT NULL,  -- ROS2 x
     y                   FLOAT       NOT NULL,  -- ROS2 y
     yaw                 FLOAT       NOT NULL,
@@ -279,96 +417,66 @@ CREATE TABLE cart_status_log (
     -- CartStatus.timestamp 값 그대로 사용 (서버 NOW() 아님)
 );
 
+CREATE INDEX idx_cart_status_log_session_id  ON cart_status_log (session_id);
 CREATE INDEX idx_cart_status_log_cart_id     ON cart_status_log (cart_id);
 CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
-
-
--- =============================================================
--- 8. slam_maps — SLAM 맵 메타데이터
---    로봇이 .yaml 파일로 전달한 맵 1개 = 1행.
---    PGM 바이너리는 로봇 로컬(map_server)에서 관리.
---    현재 유효 맵 = created_at DESC LIMIT 1 로 조회.
---    FMS는 origin_x/y/yaw 으로 Unity ↔ ROS2 좌표 변환을 수행한다.
--- =============================================================
-CREATE TABLE slam_maps (
-    map_id      SERIAL  PRIMARY KEY,
-    resolution  FLOAT   NOT NULL,           -- 미터/픽셀 (예: 0.05)
-    width_px    INT     NOT NULL,
-    height_px   INT     NOT NULL,
-    origin_x    FLOAT   NOT NULL DEFAULT 0, -- ROS2 맵 원점 X (yaml origin[0])
-    origin_y    FLOAT   NOT NULL DEFAULT 0, -- ROS2 맵 원점 Y (yaml origin[1])
-    origin_yaw  FLOAT   NOT NULL DEFAULT 0, -- yaml origin[2], 보통 0
-    created_at  TIMESTAMP NOT NULL DEFAULT NOW()
-);
-
-
--- =============================================================
--- 9. shelf_slot_map_coords — 슬롯별 ROS2 좌표 캐시
---    slam_maps 갱신 시 FMS 서버가 자동 재계산.
---    변환 공식: ros_x = waypoint_x − origin_x
---              ros_y = waypoint_z − origin_y
---    mission_nodes.target_x/y 생성 시 여기서 JOIN 한 번으로 조회.
--- =============================================================
-CREATE TABLE shelf_slot_map_coords (
-    shelf_id   INT  NOT NULL,
-    slot_index INT  NOT NULL,
-    map_id     INT  NOT NULL REFERENCES slam_maps(map_id),
-    ros_x      FLOAT NOT NULL,  -- ROS2 map frame X (미터)
-    ros_y      FLOAT NOT NULL,  -- ROS2 map frame Y (미터)
-    pixel_u    INT   NOT NULL,  -- PGM 이미지 픽셀 U (Unity 시각화용)
-    pixel_v    INT   NOT NULL,  -- PGM 이미지 픽셀 V (V 반전 적용)
-    PRIMARY KEY (shelf_id, slot_index, map_id),
-    FOREIGN KEY (shelf_id, slot_index) REFERENCES shelf_slot_waypoints(shelf_id, slot_index)
-);
-
-CREATE INDEX idx_shelf_slot_map_coords_map_id ON shelf_slot_map_coords (map_id);
 
 
 -- =============================================================
 -- 계층 구조 요약
 -- =============================================================
 --
+--  simulation_sessions
+--    ├─ orders                       ← WMS 주문 (목데이터 주입)
+--    │    └─ order_lines             ← 주문 라인 (item_id, quantity)
+--    ├─ missions                     ← 로봇 미션 (order_id FK로 주문 추적)
+--    │    └─ mission_nodes           ← 미션 노드 (target_x/y = ROS2 좌표)
+--    └─ cart_status_log              ← 카트 상태 이력
+--
 --  categories (7)
---    └─ items (256)         ← SKU, quantity_per_tote
---         └─ shelves (256)  ← 1선반 = 1 SKU (item_id FK)
---              ├─ shelf_slot_waypoints (1280)  ← 열(slot)별 Unity 접근 좌표
---              └─ totes (6400)  ← floor×slot 위치, quantity
---                   └─ color: tote_color_map 조인 (totes에 저장 안 함)
+--    └─ items (256)                  ← SKU, quantity_per_tote
+--         └─ shelves (256)           ← 1선반 = 1 SKU (item_id FK)
+--              ├─ shelf_slot_waypoints (1280) ← Unity + ROS2 좌표
+--              └─ totes (6400)       ← floor×slot, quantity
+--                   └─ color: tote_color_map 조인
 --
---  tote_color_map (25)  ←  floor×slot → color 참조 소스
+--  tote_color_map (25)  ← floor×slot → color 참조 소스
 --
---  slam_maps  ←  로봇이 yaml 전달 시 INSERT (최신 행 = 현재 유효 맵)
---    └─ shelf_slot_map_coords (1280 × map)  ← Unity waypoint → ROS2 좌표
---
---  carts (SERIAL)
---    └─ missions
---         └─ mission_nodes  (target_x/y = shelf_slot_map_coords.ros_x/y)
---    └─ cart_status_log
+--  carts (SERIAL)       ← 로봇 카트 (세션과 독립, 매 실행 리셋)
 --
 -- =============================================================
--- 초기화 전략
+-- 시뮬레이션 운영 전략
 -- =============================================================
 -- [최초 1회 seed]
 --   categories, tote_color_map     ← 위 INSERT로 완료
 --   items                          ← products.md 256종 INSERT
 --   shelves                        ← 256개 INSERT (unity_name 포함)
---   shelf_slot_waypoints           ← shelf_slot_waypoints.json 1280건 INSERT
+--   shelf_slot_waypoints           ← JSON 1280건 INSERT (ros_x/y 포함)
 --   totes                          ← 6400개 INSERT
 --     quantity 초기값              = items.quantity_per_tote
 --
--- [매 실행마다 리셋]
---   TRUNCATE cart_status_log, mission_nodes, missions RESTART IDENTITY CASCADE;
+-- [시뮬레이션 시작]
+--   INSERT INTO simulation_sessions (name, params) VALUES (...);
+--   → 반환된 session_id를 이후 모든 운영 데이터에 사용
 --
+--   카트 상태 리셋:
 --   UPDATE carts
 --     SET state='CART_STATE_IDLE', current_x=0, current_y=0, current_yaw=0,
 --         battery_level=100, current_mission_id=NULL, updated_at=NOW();
 --
+--   재고 리셋:
 --   UPDATE totes
 --     SET status='ON_SHELF', held_by_cart=NULL, updated_at=NOW();
---
 --   UPDATE totes t
 --     SET quantity = i.quantity_per_tote
---     FROM shelves s
---     JOIN items   i ON s.item_id = i.item_id
+--     FROM shelves s JOIN items i ON s.item_id = i.item_id
 --     WHERE t.shelf_id = s.shelf_id;
+--
+-- [시뮬레이션 종료]
+--   UPDATE simulation_sessions
+--     SET status='COMPLETED', finished_at=NOW(),
+--         result_summary = (집계 쿼리 결과 JSONB)
+--     WHERE session_id = ?;
+--
+--   → 과거 세션 데이터는 삭제하지 않음 (세션 간 비교 분석 가능)
 -- =============================================================
