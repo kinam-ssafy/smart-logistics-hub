@@ -185,7 +185,7 @@ export function SessionControl({
             onClick={handleStart}
             className="mt-auto w-full py-2.5 text-sm font-bold bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white rounded-lg transition-colors"
           >
-            ▶ 시뮬레이션 시작
+            시뮬레이션 시작
           </button>
         </div>
       )}

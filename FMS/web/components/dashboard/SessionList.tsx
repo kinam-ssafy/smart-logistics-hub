@@ -117,13 +117,13 @@ export function SessionList({
               {/* Row 2: params + date */}
               <div className="flex gap-3 text-xs text-slate-500">
                 <span className="bg-slate-700/50 rounded-md px-1.5 py-0.5">
-                  🤖 {s.params.robot_count}대
+                  로봇 {s.params.robot_count}대
                 </span>
                 <span className="bg-slate-700/50 rounded-md px-1.5 py-0.5">
-                  📦 {s.params.order_rate_per_sec}/s
+                  {s.params.order_rate_per_sec}/s
                 </span>
                 <span className="bg-slate-700/50 rounded-md px-1.5 py-0.5">
-                  ⏱ {s.params.duration_min}분
+                  {s.params.duration_min}분
                 </span>
                 {s.duration_sec && (
                   <span className="bg-slate-700/50 rounded-md px-1.5 py-0.5">

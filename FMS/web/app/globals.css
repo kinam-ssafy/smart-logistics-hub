@@ -16,3 +16,26 @@ body {
   color: #E2E8F0;
   font-family: Inter, system-ui, sans-serif;
 }
+
+/* ── 커스텀 스크롤바 ── */
+::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(71, 85, 105, 0.55);
+  border-radius: 99px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(100, 116, 139, 0.85);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}

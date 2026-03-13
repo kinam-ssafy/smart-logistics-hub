@@ -72,6 +72,7 @@ export function FloorZone({
         <Html
           position={[0, 0.1, 0]}
           center
+          zIndexRange={[9, 0]}
           style={{ pointerEvents: 'none' }}
         >
           <div

@@ -22,6 +22,10 @@ import type { ActiveSession }    from '@/components/dashboard/SessionControl'
 // Mock 데이터 (API 명세 형식 그대로)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const now = new Date()
+function minsAgo(m: number) { return new Date(now.getTime() - m * 60_000).toISOString() }
+function secsAgo(s: number) { return new Date(now.getTime() - s * 1_000).toISOString() }
+
 const MOCK_ORDERS: OrdersData = {
   session_id:               1,
   total:                    450,
@@ -32,6 +36,23 @@ const MOCK_ORDERS: OrdersData = {
   fulfillment_rate:         0.944,
   avg_wait_time_sec:        3.2,
   avg_fulfillment_time_sec: 45.7,
+  orders: [
+    { order_id: 451, status: 'PROCESSING', item_count: 2, created_at: secsAgo(8)   },
+    { order_id: 450, status: 'PROCESSING', item_count: 3, created_at: secsAgo(15)  },
+    { order_id: 449, status: 'PROCESSING', item_count: 1, created_at: secsAgo(22)  },
+    { order_id: 448, status: 'PENDING',    item_count: 4, created_at: secsAgo(30)  },
+    { order_id: 447, status: 'PENDING',    item_count: 2, created_at: secsAgo(38)  },
+    { order_id: 446, status: 'FULFILLED',  item_count: 1, created_at: secsAgo(55)  },
+    { order_id: 445, status: 'FULFILLED',  item_count: 3, created_at: secsAgo(70)  },
+    { order_id: 444, status: 'FULFILLED',  item_count: 2, created_at: minsAgo(2)   },
+    { order_id: 443, status: 'FULFILLED',  item_count: 1, created_at: minsAgo(3)   },
+    { order_id: 442, status: 'CANCELLED',  item_count: 2, created_at: minsAgo(5)   },
+    { order_id: 441, status: 'FULFILLED',  item_count: 5, created_at: minsAgo(6)   },
+    { order_id: 440, status: 'FULFILLED',  item_count: 1, created_at: minsAgo(8)   },
+    { order_id: 439, status: 'FULFILLED',  item_count: 2, created_at: minsAgo(10)  },
+    { order_id: 438, status: 'CANCELLED',  item_count: 1, created_at: minsAgo(12)  },
+    { order_id: 437, status: 'FULFILLED',  item_count: 3, created_at: minsAgo(14)  },
+  ],
 }
 
 const MOCK_MISSIONS: MissionsData = {
@@ -60,16 +81,16 @@ const MOCK_CARTS: CartsData = {
     avg_battery: 72.3,
   },
   carts: [
-    { cart_id: 1, state: 'CART_STATE_MOVING',   battery_level: 85.2, current_mission_id: 'mission_001', missions_completed: 12 },
-    { cart_id: 2, state: 'CART_STATE_MOVING',   battery_level: 63.8, current_mission_id: 'mission_002', missions_completed:  9 },
-    { cart_id: 3, state: 'CART_STATE_WORKING',  battery_level: 71.1, current_mission_id: 'mission_003', missions_completed: 15 },
-    { cart_id: 4, state: 'CART_STATE_WORKING',  battery_level: 44.5, current_mission_id: 'mission_004', missions_completed: 11 },
-    { cart_id: 5, state: 'CART_STATE_IDLE',     battery_level: 90.0, current_mission_id: null,          missions_completed:  8 },
-    { cart_id: 6, state: 'CART_STATE_IDLE',     battery_level: 95.3, current_mission_id: null,          missions_completed:  7 },
-    { cart_id: 7, state: 'CART_STATE_IDLE',     battery_level: 78.6, current_mission_id: null,          missions_completed: 10 },
-    { cart_id: 8, state: 'CART_STATE_MOVING',   battery_level: 52.0, current_mission_id: 'mission_008', missions_completed:  6 },
-    { cart_id: 9, state: 'CART_STATE_MOVING',   battery_level: 39.2, current_mission_id: 'mission_009', missions_completed:  5 },
-    { cart_id:10, state: 'CART_STATE_CHARGING', battery_level: 18.7, current_mission_id: null,          missions_completed:  4 },
+    { cart_id: 1,  state: 'CART_STATE_MOVING',   battery_level: 85.2, current_mission_id: 'mission_001', missions_completed: 12 },
+    { cart_id: 2,  state: 'CART_STATE_MOVING',   battery_level: 63.8, current_mission_id: 'mission_002', missions_completed:  9 },
+    { cart_id: 3,  state: 'CART_STATE_WORKING',  battery_level: 71.1, current_mission_id: 'mission_003', missions_completed: 15 },
+    { cart_id: 4,  state: 'CART_STATE_WORKING',  battery_level: 44.5, current_mission_id: 'mission_004', missions_completed: 11 },
+    { cart_id: 5,  state: 'CART_STATE_IDLE',     battery_level: 90.0, current_mission_id: null,          missions_completed:  8 },
+    { cart_id: 6,  state: 'CART_STATE_IDLE',     battery_level: 95.3, current_mission_id: null,          missions_completed:  7 },
+    { cart_id: 7,  state: 'CART_STATE_IDLE',     battery_level: 78.6, current_mission_id: null,          missions_completed: 10 },
+    { cart_id: 8,  state: 'CART_STATE_MOVING',   battery_level: 52.0, current_mission_id: 'mission_008', missions_completed:  6 },
+    { cart_id: 9,  state: 'CART_STATE_MOVING',   battery_level: 39.2, current_mission_id: 'mission_009', missions_completed:  5 },
+    { cart_id: 10, state: 'CART_STATE_CHARGING', battery_level: 18.7, current_mission_id: null,          missions_completed:  4 },
   ],
 }
 
@@ -87,17 +108,13 @@ const MOCK_INVENTORY: InventoryData = {
   ],
 }
 
-const now = new Date()
-function minsAgo(m: number) { return new Date(now.getTime() - m * 60_000).toISOString() }
-function secsAgo(s: number) { return new Date(now.getTime() - s * 1_000).toISOString() }
-
 const MOCK_ALERTS: AlertItem[] = [
-  { id:'a1', severity:'CRITICAL', alert_type:'HUMAN_ASSIST_REQUIRED', cart_id:3, message:'카트 3: A_012 선반 피킹 실패, 휴먼 에러 처리 필요', timestamp: secsAgo(45) },
-  { id:'a2', severity:'WARNING',  alert_type:'BATTERY_LOW',          cart_id:9, message:'카트 9: 배터리 18% — 충전 필요',                   timestamp: secsAgo(90) },
-  { id:'a3', severity:'WARNING',  alert_type:'PATH_BLOCKED',         cart_id:6, message:'카트 6: 경로 차단 — 재경로 탐색 중',                timestamp: minsAgo(2)  },
-  { id:'a4', severity:'WARNING',  alert_type:'PICKUP_FAILED',        cart_id:2, message:'카트 2: B_007 피킹 실패 (tote_id=2241)',            timestamp: minsAgo(5)  },
-  { id:'a5', severity:'INFO',     alert_type:'BATTERY_LOW',          cart_id:4, message:'카트 4: 배터리 44% — 충전 권장',                   timestamp: minsAgo(8)  },
-  { id:'a6', severity:'INFO',     alert_type:'PICKUP_FAILED',        cart_id:1, message:'카트 1: C_003 피킹 실패 — 재시도 성공',             timestamp: minsAgo(12) },
+  { id:'a1', severity:'CRITICAL', alert_type:'HUMAN_ASSIST_REQUIRED', cart_id:3, message:'카트 3: A_012 선반 피킹 실패, 휴먼 에러 처리 필요', timestamp: secsAgo(45)  },
+  { id:'a2', severity:'WARNING',  alert_type:'BATTERY_LOW',           cart_id:9, message:'카트 9: 배터리 18% — 충전 필요',                   timestamp: secsAgo(90)  },
+  { id:'a3', severity:'WARNING',  alert_type:'PATH_BLOCKED',          cart_id:6, message:'카트 6: 경로 차단 — 재경로 탐색 중',                timestamp: minsAgo(2)   },
+  { id:'a4', severity:'WARNING',  alert_type:'PICKUP_FAILED',         cart_id:2, message:'카트 2: B_007 피킹 실패 (tote_id=2241)',            timestamp: minsAgo(5)   },
+  { id:'a5', severity:'INFO',     alert_type:'BATTERY_LOW',           cart_id:4, message:'카트 4: 배터리 44% — 충전 권장',                   timestamp: minsAgo(8)   },
+  { id:'a6', severity:'INFO',     alert_type:'PICKUP_FAILED',         cart_id:1, message:'카트 1: C_003 피킹 실패 — 재시도 성공',             timestamp: minsAgo(12)  },
 ]
 
 const MOCK_EVENTS: MissionEventItem[] = [
@@ -115,11 +132,11 @@ const MOCK_EVENTS: MissionEventItem[] = [
 
 const MOCK_SESSIONS: SessionRow[] = [
   {
-    session_id:   1,
-    name:         '로봇 10대, 초당 주문 10개',
-    params:       { robot_count: 10, order_rate_per_sec: 10, duration_min: 30 },
-    status:       'RUNNING',
-    started_at:   minsAgo(15),
+    session_id: 1,
+    name:       '로봇 10대, 초당 주문 10개',
+    params:     { robot_count: 10, order_rate_per_sec: 10, duration_min: 30 },
+    status:     'RUNNING',
+    started_at: minsAgo(15),
   },
   {
     session_id:   2,
@@ -129,7 +146,7 @@ const MOCK_SESSIONS: SessionRow[] = [
     started_at:   minsAgo(75),
     finished_at:  minsAgo(45),
     duration_sec: 1800,
-    kpi:          { fulfillment_rate: 0.831, mission_success_rate: 0.964, avg_robot_utilization: 0.95, avg_fulfillment_time_sec: 78.9 },
+    kpi: { fulfillment_rate: 0.831, mission_success_rate: 0.964, avg_robot_utilization: 0.95, avg_fulfillment_time_sec: 78.9 },
   },
   {
     session_id:   3,
@@ -139,7 +156,7 @@ const MOCK_SESSIONS: SessionRow[] = [
     started_at:   minsAgo(200),
     finished_at:  minsAgo(140),
     duration_sec: 3600,
-    kpi:          { fulfillment_rate: 0.967, mission_success_rate: 0.981, avg_robot_utilization: 0.82, avg_fulfillment_time_sec: 45.2 },
+    kpi: { fulfillment_rate: 0.967, mission_success_rate: 0.981, avg_robot_utilization: 0.82, avg_fulfillment_time_sec: 45.2 },
   },
   {
     session_id:   4,
@@ -160,7 +177,7 @@ const MOCK_ACTIVE_SESSION: ActiveSession = {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Bento section divider label (inline, does not break grid)
+// Section divider
 // ─────────────────────────────────────────────────────────────────────────────
 function GridSectionLabel({ title, sub }: { title: string; sub?: string }) {
   return (
@@ -194,14 +211,14 @@ export default function UiKit2Content() {
       <main className="max-w-screen-2xl mx-auto px-6 py-8">
         <div className="grid grid-cols-4 gap-6 auto-rows-[minmax(240px,auto)]">
 
-          {/* ── Section label: 실시간 집계 카드 ── */}
+          {/* ── Section 1: 실시간 집계 ── */}
           <GridSectionLabel
-            title="실시간 집계 카드"
-            sub="GET /api/dashboard/* 폴링 · 1~5초 간격 갱신"
+            title="실시간 집계"
+            sub="GET /api/dashboard/* · 1~5초 간격 갱신"
           />
 
-          {/* Row 1-2: OrdersCard (col-span-2 row-span-2) */}
-          <div className="col-span-2 row-span-2">
+          {/* Row 1: OrdersCard (col-span-2 row-span-1) */}
+          <div className="col-span-2 row-span-1">
             <OrdersCard data={MOCK_ORDERS} className="h-full" />
           </div>
 
@@ -215,34 +232,34 @@ export default function UiKit2Content() {
             <AlertPanel alerts={MOCK_ALERTS} className="h-full" />
           </div>
 
+          {/* Row 2: CartFleetCard (col-span-2 row-span-1) */}
+          <div className="col-span-2 row-span-1">
+            <CartFleetCard data={MOCK_CARTS} className="h-full" />
+          </div>
+
           {/* Row 2: InventoryCard (col-span-1 row-span-1) */}
           <div className="col-span-1 row-span-1">
             <InventoryCard data={MOCK_INVENTORY} className="h-full" />
           </div>
 
-          {/* ── Section label: 실시간 이벤트 피드 ── */}
+          {/* ── Section 2: 실시간 이벤트 피드 ── */}
           <GridSectionLabel
             title="실시간 이벤트 피드"
             sub="WebSocket · alert / mission_event"
           />
 
-          {/* Row 3: CartFleetCard (col-span-2 row-span-1) */}
-          <div className="col-span-2 row-span-1">
-            <CartFleetCard data={MOCK_CARTS} className="h-full" />
+          {/* Row 3: MissionFeed (full width) */}
+          <div className="col-span-4 row-span-1">
+            <MissionFeed events={MOCK_EVENTS} maxRows={10} className="h-full" />
           </div>
 
-          {/* Row 3: MissionFeed (col-span-2 row-span-1) */}
-          <div className="col-span-2 row-span-1">
-            <MissionFeed events={MOCK_EVENTS} className="h-full" />
-          </div>
-
-          {/* ── Section label: 세션 관리 ── */}
+          {/* ── Section 3: 세션 관리 ── */}
           <GridSectionLabel
             title="세션 관리"
             sub="POST /api/sessions · PATCH /api/sessions/{id} · GET /api/sessions"
           />
 
-          {/* Row 4: SessionControl (col-span-2 row-span-1) */}
+          {/* Row 4: SessionControl (col-span-2) */}
           <div className="col-span-2 row-span-1">
             <SessionControl
               activeSession={MOCK_ACTIVE_SESSION}
@@ -252,41 +269,13 @@ export default function UiKit2Content() {
             />
           </div>
 
-          {/* Row 4: SessionList (col-span-2 row-span-1) */}
+          {/* Row 4: SessionList (col-span-2) */}
           <div className="col-span-2 row-span-1">
             <SessionList
               sessions={MOCK_SESSIONS}
               onViewResult={(id) => console.log('view result', id)}
               className="h-full"
             />
-          </div>
-
-          {/* ── Legend ── */}
-          <div className="col-span-4 pt-2">
-            <p className="text-[11px] font-bold tracking-widest uppercase text-slate-500 mb-3">
-              컴포넌트 목록
-            </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {[
-                { name: 'OrdersCard',     path: 'components/dashboard/OrdersCard.tsx',     api: 'GET /api/dashboard/orders'    },
-                { name: 'MissionsCard',   path: 'components/dashboard/MissionsCard.tsx',   api: 'GET /api/dashboard/missions'  },
-                { name: 'CartFleetCard',  path: 'components/dashboard/CartFleetCard.tsx',  api: 'GET /api/dashboard/carts'     },
-                { name: 'InventoryCard',  path: 'components/dashboard/InventoryCard.tsx',  api: 'GET /api/dashboard/inventory' },
-                { name: 'AlertPanel',     path: 'components/dashboard/AlertPanel.tsx',     api: 'WS · alert'                  },
-                { name: 'MissionFeed',    path: 'components/dashboard/MissionFeed.tsx',    api: 'WS · mission_event'           },
-                { name: 'SessionControl', path: 'components/dashboard/SessionControl.tsx', api: 'POST/PATCH /api/sessions'     },
-                { name: 'SessionList',    path: 'components/dashboard/SessionList.tsx',    api: 'GET /api/sessions'            },
-              ].map(({ name, path, api }) => (
-                <div
-                  key={name}
-                  className="bg-slate-900 border border-white/[0.06] rounded-xl p-3"
-                >
-                  <p className="text-sm font-bold text-white">{name}</p>
-                  <p className="text-xs text-blue-400 mt-0.5">{api}</p>
-                  <p className="text-xs text-slate-600 mt-1 font-mono truncate">{path}</p>
-                </div>
-              ))}
-            </div>
           </div>
 
         </div>
