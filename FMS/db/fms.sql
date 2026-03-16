@@ -204,6 +204,8 @@ CREATE TABLE carts (
             'CART_STATE_ERROR'
         )),
     battery_level      FLOAT        NOT NULL DEFAULT 100.0,
+    home_zone_id       INT          REFERENCES map_zones(zone_id),
+    -- 카트-충전구역 1:1 매핑 (충전 복귀 시 목적지)
     current_mission_id VARCHAR(100),
     created_at         TIMESTAMP    NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMP    NOT NULL DEFAULT NOW()

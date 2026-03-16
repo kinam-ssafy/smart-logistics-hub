@@ -1,0 +1,1 @@
+{"rustc":3674164131150989441,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[7173869042041527217,"build_script_build",false,5833682357049967000]],"local":[{"RerunIfChanged":{"output":"debug\\build\\fms-sever-809bc56dcd99add2\\output","paths":["proto/fms.proto","proto"]}}],"rustflags":[],"config":0,"compile_kind":0}

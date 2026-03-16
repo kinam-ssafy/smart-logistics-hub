@@ -1,6 +1,7 @@
 use tonic::{Request, Response, Status, Streaming};
 use tokio::sync::mpsc;
 use tokio_stream::wrappers::ReceiverStream;
+use sqlx::PgPool;
 
 use crate::proto::fms_v1::{
     fleet_management_server::FleetManagement,
@@ -8,8 +9,9 @@ use crate::proto::fms_v1::{
 };
 use crate::receiver::CartStatusHandler;
 
-#[derive(Debug, Default)]
-pub struct FmsService;
+pub struct FmsService {
+    pub pool: PgPool,
+}
 
 #[tonic::async_trait]
 impl FleetManagement for FmsService {
@@ -23,7 +25,7 @@ impl FleetManagement for FmsService {
         let in_stream = request.into_inner();
         let (tx, rx) = mpsc::channel(32);
 
-        tokio::spawn(CartStatusHandler::run(in_stream, tx));
+        tokio::spawn(CartStatusHandler::run(self.pool.clone(), in_stream, tx));
 
         Ok(Response::new(ReceiverStream::new(rx)))
     }

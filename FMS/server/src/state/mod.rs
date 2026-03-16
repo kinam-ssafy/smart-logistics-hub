@@ -1,8 +1,9 @@
 mod cart;
 mod mission;
+mod mission_ops;
 
 pub use cart::CartStateCache;
-pub use mission::ActiveMissionMap;
+pub use mission::{ActiveMissionMap, ActiveMission, ActiveNode};
 
 use std::sync::Arc;
 use tokio::sync::RwLock;

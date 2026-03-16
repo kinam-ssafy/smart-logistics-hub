@@ -36,10 +36,5 @@ impl ActiveMissionMap {
         }
     }
 
-    // TODO: 미션 관리 메서드
-    //  - register(mission) — 미션 등록
-    //  - get_by_cart(cart_id) -> Option<&ActiveMission>
-    //  - advance_node(mission_id) — 다음 노드로 진행
-    //  - abort(mission_id) — 미션 중단 + 제거
-    //  - complete(mission_id) — 미션 완료 + 제거
+    // 조작 메서드는 mission_ops.rs에 구현
 }

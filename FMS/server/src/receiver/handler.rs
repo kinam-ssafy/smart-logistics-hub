@@ -1,5 +1,6 @@
 use tonic::{Status, Streaming};
 use tokio::sync::mpsc;
+use sqlx::PgPool;
 
 use crate::proto::fms_v1::{CartStatus, MissionCommand};
 use crate::sender::CommandSender;
@@ -10,6 +11,7 @@ pub struct CartStatusHandler;
 impl CartStatusHandler {
     /// CartStatus 수신 루프 - tokio::spawn 내부에서 실행
     pub async fn run(
+        pool: PgPool,
         mut stream: Streaming<CartStatus>,
         tx: mpsc::Sender<Result<MissionCommand, Status>>,
     ) {
@@ -21,7 +23,7 @@ impl CartStatusHandler {
 
             // TODO: WebSocket 브로드캐스트 (web::broadcast_cart_status)
 
-            if let Some(cmd) = process_status(&status) {
+            if let Some(cmd) = process_status(&pool, &status).await {
                 let sender = CommandSender { tx: tx.clone() };
                 sender.send_mission(cmd).await;
             }

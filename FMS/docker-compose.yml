@@ -1,0 +1,33 @@
+services:
+  db:
+    build:
+      context: ./db
+    container_name: fms-db
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_DB: fms
+      POSTGRES_USER: fms
+      POSTGRES_PASSWORD: ***REDACTED***
+    volumes:
+      - fms-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fms -d fms"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  server:
+    build:
+      context: ./server
+    container_name: fms-server
+    ports:
+      - "8001:8001"
+    environment:
+      DATABASE_URL: postgres://fms:***REDACTED***@db:5432/fms
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  fms-pgdata:

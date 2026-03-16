@@ -22,7 +22,10 @@
       "Bash(node -e \":*)",
       "Read(//tmp/**)",
       "Bash(cd /c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web && npx tsc --noEmit 2>&1 | head -30)",
-      "Bash(npx tsc:*)"
+      "Bash(npx tsc:*)",
+      "Bash(cd:*)",
+      "Bash(find:*)",
+      "Bash(git add:*)"
     ]
   }
 }
