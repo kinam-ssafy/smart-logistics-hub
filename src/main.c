@@ -78,22 +78,26 @@ void mqtt_test() {
 }
 
 static void audio_test() {
+  LOG_INF("audio_test: begin");
   struct audio_app audio;
 
   if (!kws_pipeline_init()) {
     LOG_ERR("kws pipeline init failed");
     return;
   }
+  LOG_INF("audio_test: kws_pipeline_init ok");
 
   if (!audio_app_init(&audio)) {
     LOG_ERR("audio init failed");
     return;
   }
+  LOG_INF("audio_test: audio_app_init ok");
 
   if (!audio_run_streaming(&audio, kws_audio_hook)) {
     LOG_ERR("audio streaming failed");
     return;
   }
+  LOG_INF("audio_test: audio_run_streaming returned");
 }
 
 int main(void) {

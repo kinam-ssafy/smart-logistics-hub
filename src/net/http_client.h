@@ -17,6 +17,11 @@ int http_get_ipv4(const char *server_ip, uint16_t port, const char *path,
                   char *out_body, size_t out_body_len,
                   http_get_result_t *out_res);
 
+int http_post_ipv4(const char *server_ip, uint16_t port, const char *path,
+                   const void *payload, size_t payload_len,
+                   const char *content_type, char *out_body,
+                   size_t out_body_len, http_get_result_t *out_res);
+
 #ifdef __cplusplus
 }
 #endif

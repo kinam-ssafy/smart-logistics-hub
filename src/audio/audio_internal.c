@@ -166,6 +166,7 @@ bool audio_internal_configure_streams(const struct device *i2s_dev_rx,
 }
 
 bool audio_internal_prepare_transfer(const struct device *i2s_dev_tx) {
+  printk("i2s init: preparing tx blocks count=%d\n", INITIAL_BLOCKS);
   for (int i = 0; i < INITIAL_BLOCKS; i++) {
     void *mem_block;
     int ret = k_mem_slab_alloc(&mem_slab, &mem_block, K_NO_WAIT);
@@ -173,6 +174,7 @@ bool audio_internal_prepare_transfer(const struct device *i2s_dev_tx) {
       printk("Failed to allocate TX block %d: %d\n", i, ret);
       return false;
     }
+    printk("i2s init: prepared tx block %d @%p\n", i, mem_block);
 
     memset(mem_block, 0, BLOCK_SIZE);
     ret = i2s_write(i2s_dev_tx, mem_block, BLOCK_SIZE);
@@ -189,10 +191,13 @@ bool audio_internal_trigger_command(const struct device *i2s_dev_rx,
                                     const struct device *i2s_dev_tx,
                                     enum i2s_trigger_cmd cmd) {
   int ret;
+  printk("i2s trigger: cmd=%d (%s)\n", (int)cmd,
+         (i2s_dev_rx == i2s_dev_tx) ? "both" : "separate");
 
   if (i2s_dev_rx == i2s_dev_tx) {
     ret = i2s_trigger(i2s_dev_rx, I2S_DIR_BOTH, cmd);
     if (ret == 0) {
+      printk("i2s trigger success (both), cmd=%d\n", (int)cmd);
       return true;
     }
     if (ret != -ENOSYS) {
@@ -204,14 +209,17 @@ bool audio_internal_trigger_command(const struct device *i2s_dev_rx,
   ret = i2s_trigger(i2s_dev_rx, I2S_DIR_RX, cmd);
   if (ret < 0) {
     printk("Failed to trigger command %d on RX: %d\n", cmd, ret);
+    printk("i2s trigger: RX failed cmd=%d\n", (int)cmd);
     return false;
   }
 
   ret = i2s_trigger(i2s_dev_tx, I2S_DIR_TX, cmd);
   if (ret < 0) {
     printk("Failed to trigger command %d on TX: %d\n", cmd, ret);
+    printk("i2s trigger: TX failed cmd=%d\n", (int)cmd);
     return false;
   }
 
+  printk("i2s trigger success: cmd=%d\n", (int)cmd);
   return true;
 }

@@ -11,9 +11,9 @@
 #define KWS_WORKER_PRIORITY 7
 #define KWS_PREPROCESS_PERIOD_MS 70
 #define KWS_RESAMPLED_MAX ((SAMPLES_PER_BLOCK * KWS_AUDIO_SR_HZ) / SAMPLE_FREQUENCY + 8)
-#define KWS_PROMPT_TRIGGER_CLASS 0
+#define KWS_PROMPT_TRIGGER_CLASS 2
 #define KWS_PROMPT_TRIGGER_SCORE 10
-#define KWS_PROMPT_COOLDOWN_MS 1500
+#define KWS_PROMPT_COOLDOWN_MS 1000
 #define KWS_PROMPT_REARM_NONZERO_FRAMES 5
 
 static bool pipeline_ready;
@@ -60,7 +60,7 @@ static void kws_worker(void *arg1, void *arg2, void *arg3) {
       }
 
       if (!prompt_latched && pred == KWS_PROMPT_TRIGGER_CLASS &&
-          score >= KWS_PROMPT_TRIGGER_SCORE && !audio_prompt_is_busy() &&
+          score >= KWS_PROMPT_TRIGGER_SCORE &&
           (now_ms - last_prompt_req_ms) > KWS_PROMPT_COOLDOWN_MS) {
         audio_prompt_request_greeting();
         last_prompt_req_ms = now_ms;
