@@ -64,12 +64,15 @@ web/handlers/orders.rs
 *로봇에서 CartStatus가 들어오는 진입점. State Layer가 있어야 동작한다.*
 
 - [ ] **`receiver/handler.rs`** — FleetState 주입 후 상태 업데이트 연결
-  - [ ] `FmsService`에서 `FleetState`를 받아 `handler::run()`에 전달
-  - [ ] 루프 내 `cart_state_cache.update(status)` 호출 (10Hz, 메모리만)
-  - [ ] 루프 내 `web_state.cart_tx.send(status)` 호출 (WebSocket 브로드캐스트)
-  - [ ] DB INSERT는 하지 않음 — 이벤트 감지는 events/ 모듈에 위임
-  - [ ] **테스트** (`#[test]`, DB 없음) — broadcast 수신 여부 확인
-    - [ ] `test_handler_broadcasts_cart_status` — `broadcast::channel` 구독 후 status 수신 확인
+  - [x] `FmsService`에서 `FleetState`를 받아 `handler::run()`에 전달
+  - [x] 루프 내 `cart_state_cache.update(status)` 호출 (10Hz, 메모리만)
+  - [x] 루프 내 `web_state.cart_tx.send(status)` 호출 (WebSocket 브로드캐스트)
+  - [x] DB INSERT는 하지 않음 — 이벤트 감지는 events/ 모듈에 위임
+  - [x] **테스트** (`tests/receiver_handler.rs`, DB 없음) — 4개 테스트 전체 통과
+    - [x] `test_handler_broadcasts_cart_status` — `broadcast::channel` 구독 후 status 수신 확인
+    - [x] `test_handler_broadcasts_multiple_statuses` — 순서대로 3개 수신 확인
+    - [x] `test_handler_updates_cart_cache` — CartStateCache 업데이트 확인
+    - [x] `test_handler_skips_stream_errors` — 스트림 에러 시 루프 탈출 확인
 
 - [ ] **`receiver/events/state_change.rs`** — 상태 전환 감지 + 이벤트 로그
   - [ ] 이전 상태(CartStateCache) vs 현재 상태 비교

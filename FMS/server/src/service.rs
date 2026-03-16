@@ -8,9 +8,13 @@ use crate::proto::fms_v1::{
     CartStatus, MissionCommand,
 };
 use crate::receiver::CartStatusHandler;
+use crate::state::FleetState;
+use crate::web::WebState;
 
 pub struct FmsService {
     pub pool: PgPool,
+    pub fleet: FleetState,
+    pub web: WebState,
 }
 
 #[tonic::async_trait]
@@ -25,7 +29,13 @@ impl FleetManagement for FmsService {
         let in_stream = request.into_inner();
         let (tx, rx) = mpsc::channel(32);
 
-        tokio::spawn(CartStatusHandler::run(self.pool.clone(), in_stream, tx));
+        tokio::spawn(CartStatusHandler::run_streaming(
+            self.pool.clone(),
+            self.fleet.clone(),
+            self.web.clone(),
+            in_stream,
+            tx,
+        ));
 
         Ok(Response::new(ReceiverStream::new(rx)))
     }
