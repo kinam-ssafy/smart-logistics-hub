@@ -36,6 +36,15 @@ impl CartStateCache {
         }
     }
 
+    /// 캐시에 저장된 last_action_result와 새 값이 다른지 확인.
+    /// 처음 수신된 카트(캐시 없음)이면서 result != 0(UNKNOWN)이면 true.
+    pub fn has_action_result_changed(&self, cart_id: i32, new_result: i32) -> bool {
+        match self.entries.get(&cart_id) {
+            Some(cached) => cached.last_action_result != new_result,
+            None => new_result != 0,
+        }
+    }
+
     /// IDLE 상태인 카트의 cart_id 목록 반환.
     /// 충전 완료(100%) 시 ROS/Unity가 IDLE로 전환한다는 약속을 전제로 함.
     /// 미션 배정 진입점(주문 수신 / 미션 완료 / 충전 완료)에서 공통으로 호출됨.

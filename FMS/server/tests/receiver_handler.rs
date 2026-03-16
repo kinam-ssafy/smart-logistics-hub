@@ -4,7 +4,7 @@ use tonic::Status;
 
 use fms_sever::proto::fms_v1::CartStatus;
 use fms_sever::receiver::CartStatusHandler;
-use fms_sever::state::FleetState;
+use fms_sever::state::FmsState;
 use fms_sever::web::WebState;
 
 fn make_status(cart_id: i32) -> CartStatus {
@@ -25,7 +25,7 @@ fn make_status(cart_id: i32) -> CartStatus {
 /// CartStatus 수신 시 WebState.cart_tx를 통해 브로드캐스트된다.
 #[tokio::test]
 async fn test_handler_broadcasts_cart_status() {
-    let fleet = FleetState::new();
+    let fms = FmsState::new();
     let web = WebState::new();
     let mut rx = web.cart_tx.subscribe();
 
@@ -37,7 +37,7 @@ async fn test_handler_broadcasts_cart_status() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fleet, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx).await;
 
     let received = rx.recv().await.unwrap();
     assert_eq!(received.cart_id, 7);
@@ -47,7 +47,7 @@ async fn test_handler_broadcasts_cart_status() {
 /// 여러 CartStatus가 순서대로 브로드캐스트된다.
 #[tokio::test]
 async fn test_handler_broadcasts_multiple_statuses() {
-    let fleet = FleetState::new();
+    let fms = FmsState::new();
     let web = WebState::new();
     let mut rx = web.cart_tx.subscribe();
 
@@ -63,7 +63,7 @@ async fn test_handler_broadcasts_multiple_statuses() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fleet, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx).await;
 
     assert_eq!(rx.recv().await.unwrap().cart_id, 1);
     assert_eq!(rx.recv().await.unwrap().cart_id, 2);
@@ -73,7 +73,7 @@ async fn test_handler_broadcasts_multiple_statuses() {
 /// CartStatus 수신 후 CartStateCache가 업데이트된다.
 #[tokio::test]
 async fn test_handler_updates_cart_cache() {
-    let fleet = FleetState::new();
+    let fms = FmsState::new();
     let web = WebState::new();
 
     let stream = iter(vec![Ok::<CartStatus, Status>(make_status(5))]);
@@ -83,9 +83,9 @@ async fn test_handler_updates_cart_cache() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fleet.clone(), web, stream, tx).await;
+    CartStatusHandler::run(pool, fms.clone(), web, stream, tx).await;
 
-    let carts = fleet.carts.read().await;
+    let carts = fms.carts.read().await;
     let entry = carts.entries.get(&5).unwrap();
     assert_eq!(entry.x, 1.0);
     assert_eq!(entry.battery_level, 80.0);
@@ -94,7 +94,7 @@ async fn test_handler_updates_cart_cache() {
 /// 스트림 에러는 무시하고 정상 항목만 처리된다.
 #[tokio::test]
 async fn test_handler_skips_stream_errors() {
-    let fleet = FleetState::new();
+    let fms = FmsState::new();
     let web = WebState::new();
     let mut rx = web.cart_tx.subscribe();
 
@@ -108,7 +108,7 @@ async fn test_handler_skips_stream_errors() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fleet, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx).await;
 
     // 에러 이후에도 정상 항목은 브로드캐스트되지 않는다
     // (while let Some(Ok(...)) — Err에서 루프 탈출)
