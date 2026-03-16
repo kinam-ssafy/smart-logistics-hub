@@ -1,14 +1,7 @@
-mod db;
-mod proto;
-mod service;
-mod receiver;
-mod sender;
-mod state;
-mod web;
-
+use fms_sever::db;
+use fms_sever::proto::fms_v1::fleet_management_server::FleetManagementServer;
+use fms_sever::service::FmsService;
 use tonic::transport::Server;
-use proto::fms_v1::fleet_management_server::FleetManagementServer;
-use service::FmsService;
 
 // gRPC: 0.0.0.0:8001
 // Web (REST + WebSocket): TODO — 별도 포트 (예: 0.0.0.0:8080)

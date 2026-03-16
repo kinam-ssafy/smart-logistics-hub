@@ -27,7 +27,7 @@ const AVOIDING_PATHS: Record<number, WP[]> = {
 
 const SPEED_MOVING  = 5   // units/sec
 const SPEED_AVOIDING = 2  // units/sec
-const TICK_MS       = 50  // 20 Hz
+const TICK_MS       = 100  // 10 Hz
 
 interface Tracker { wpIdx: number; t: number }
 

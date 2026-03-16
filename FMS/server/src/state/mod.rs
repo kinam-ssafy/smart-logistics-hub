@@ -1,7 +1,9 @@
+mod cached_cart;
 mod cart;
 mod mission;
 mod mission_ops;
 
+pub use cached_cart::CachedCartState;
 pub use cart::CartStateCache;
 pub use mission::{ActiveMissionMap, ActiveMission, ActiveNode};
 

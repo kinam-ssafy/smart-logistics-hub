@@ -12,7 +12,7 @@
 --   simulation_sessions (시뮬레이션 세션)
 --     └─ orders / order_lines          ← WMS 주문
 --     └─ missions / mission_nodes      ← 로봇 미션
---     └─ cart_status_log               ← 로봇 상태 이력
+--     └─ cart_status_log               ← 카트 이벤트 로그 (상태전환/에러/완료 시점만)
 --
 --   category (A~G, 7개 구역)
 --     └─ items (256종)
@@ -399,17 +399,30 @@ CREATE INDEX idx_mission_nodes_mission_id ON mission_nodes (mission_id);
 
 
 -- =============================================================
--- 8. cart_status_log — 카트 상태 이력 (이벤트 소싱 / 경로 재현)
---    session_id로 세션별 이력 분리.
---    좌표계: ROS2 (x/y)
+-- 8. cart_status_log — 카트 이벤트 로그
+--    10Hz 전체 위치를 저장하지 않음.
+--    의미 있는 이벤트 시점에만 INSERT:
+--      - 상태 전환 (IDLE→MOVING, MOVING→ERROR 등)
+--      - 노드 도착 / 완료 (arrived_at, processed_at 은 mission_nodes 에 기록)
+--      - 에러 / 피킹 실패 / 경로 차단 발생
+--      - 미션 완료
+--    실시간 위치는 메모리(CartStateCache)에서만 관리.
+--    좌표(x/y)는 이벤트 발생 시점의 스냅샷으로만 기록.
 -- =============================================================
 CREATE TABLE cart_status_log (
     log_id              BIGSERIAL   PRIMARY KEY,
     session_id          INT         NOT NULL REFERENCES simulation_sessions(session_id),
     cart_id             INT         NOT NULL REFERENCES carts(cart_id),
-    x                   FLOAT       NOT NULL,  -- ROS2 x
-    y                   FLOAT       NOT NULL,  -- ROS2 y
-    yaw                 FLOAT       NOT NULL,
+    event_type          VARCHAR(30) NOT NULL
+        CHECK (event_type IN (
+            'STATE_CHANGE',     -- 카트 상태 전환
+            'NODE_ARRIVED',     -- 미션 노드 도착
+            'ACTION_RESULT',    -- 액션 결과 (PICKUP_FAILED, PATH_BLOCKED 등)
+            'MISSION_COMPLETE', -- 미션 완료
+            'MISSION_ABORT'     -- 미션 중단
+        )),
+    x                   FLOAT       NOT NULL,  -- ROS2 x (이벤트 시점 스냅샷)
+    y                   FLOAT       NOT NULL,  -- ROS2 y (이벤트 시점 스냅샷)
     state               VARCHAR(30) NOT NULL,
     battery_level       FLOAT       NOT NULL,
     current_mission_id  VARCHAR(100),
@@ -433,7 +446,7 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 --    │    └─ order_lines             ← 주문 라인 (item_id, quantity)
 --    ├─ missions                     ← 로봇 미션 (order_id FK로 주문 추적)
 --    │    └─ mission_nodes           ← 미션 노드 (target_x/y = ROS2 좌표)
---    └─ cart_status_log              ← 카트 상태 이력
+--    └─ cart_status_log              ← 카트 이벤트 로그 (상태전환/노드도착/에러/완료 시점만)
 --
 --  categories (7)
 --    └─ items (256)                  ← SKU, quantity_per_tote

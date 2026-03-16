@@ -1,32 +1,50 @@
 use std::collections::HashMap;
+use crate::proto::fms_v1::CartStatus;
+use super::cached_cart::CachedCartState;
 
 /// 카트별 마지막 수신 상태 캐시
-/// CartStatus 수신 시 여기와 비교하여 변화 감지.
 pub struct CartStateCache {
-    /// cart_id → 마지막 상태
     pub entries: HashMap<i32, CachedCartState>,
-}
-
-pub struct CachedCartState {
-    pub x: f32,
-    pub y: f32,
-    pub yaw: f32,
-    pub state: i32,
-    pub battery_level: f32,
-    pub current_mission_id: String,
-    pub last_processed_node_id: String,
-    pub last_action_result: i32,
 }
 
 impl CartStateCache {
     pub fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
+        Self { entries: HashMap::new() }
+    }
+
+    /// CartStatus를 받아 해당 카트의 캐시를 최신 상태로 덮어씀.
+    pub fn update(&mut self, status: &CartStatus) {
+        self.entries.insert(status.cart_id, CachedCartState::from(status));
+    }
+
+    /// 캐시에 저장된 상태와 새 상태가 다른지 확인.
+    /// 처음 수신된 카트(캐시 없음)는 true 반환 — 진입 이벤트로 처리.
+    pub fn has_state_changed(&self, cart_id: i32, new_state: i32) -> bool {
+        match self.entries.get(&cart_id) {
+            Some(cached) => cached.state != new_state,
+            None => true,
         }
     }
 
-    // TODO: 변화 감지 메서드
-    //  - has_state_changed(cart_id, new_status) -> bool
-    //  - has_node_changed(cart_id, new_node_id) -> bool
-    //  - update(cart_id, new_status)
+    /// 캐시에 저장된 last_processed_node_id와 새 값이 다른지 확인.
+    /// 달라졌다 = 카트가 다음 노드를 완료했다는 의미.
+    /// 처음 수신된 카트(캐시 없음)는 true 반환 — 진입 이벤트로 처리.
+    pub fn has_node_changed(&self, cart_id: i32, new_node_id: &str) -> bool {
+        match self.entries.get(&cart_id) {
+            Some(cached) => cached.last_processed_node_id != new_node_id,
+            None => true,
+        }
+    }
+
+    /// IDLE 상태인 카트의 cart_id 목록 반환.
+    /// 충전 완료(100%) 시 ROS/Unity가 IDLE로 전환한다는 약속을 전제로 함.
+    /// 미션 배정 진입점(주문 수신 / 미션 완료 / 충전 완료)에서 공통으로 호출됨.
+    pub fn get_idle_carts(&self) -> Vec<i32> {
+        use crate::proto::fms_v1::CartState;
+        self.entries
+            .iter()
+            .filter(|(_, cached)| cached.state == CartState::Idle as i32)
+            .map(|(cart_id, _)| *cart_id)
+            .collect()
+    }
 }
