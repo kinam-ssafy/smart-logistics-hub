@@ -122,7 +122,7 @@ web/handlers/orders.rs
     - [x] `test_handler_updates_cart_cache` — CartStateCache 업데이트 확인
     - [x] `test_handler_skips_stream_errors` — 스트림 에러 시 루프 탈출 확인
 
-- [ ] **`receiver/events/state_change.rs`** — 상태 전환 감지 + 이벤트 버퍼 push
+- [x] **`receiver/events/state_change.rs`** — 상태 전환 감지 + 이벤트 버퍼 push
   - [x] 이전 상태(CartStateCache) vs 현재 상태 비교 (`has_state_changed()`)
   - [x] 상태가 바뀐 경우에만 이벤트 버퍼에 push (`EventType::StateChange`)
   - [x] 동일 상태 반복 수신 시 push 안 함 (10Hz 중복 방지)
@@ -146,15 +146,18 @@ web/handlers/orders.rs
     - [x] `test_unknown_result_no_push` — RESULT_UNKNOWN 시 버퍼 비어있음 확인
     - [x] `test_same_result_no_duplicate_push` — 동일 결과 반복 시 중복 방지 확인
 
-- [ ] **`receiver/events/mission_done.rs`** — 미션 완료 처리
-  - [ ] 현재 노드가 마지막 노드(ACTION_CHARGE)이고 result == RESULT_SUCCESS 감지
-  - [ ] `missions.status = 'COMPLETED'`, `completed_at = NOW()` DB 즉시 UPDATE
-  - [ ] 이벤트 버퍼 push (`EventType::MissionComplete`)
-  - [ ] `ActiveMissionMap.complete(mission_id)` 호출 → 메모리에서 제거
-  - [ ] PENDING 주문이 있으면 새 미션 배정 트리거 (Phase 4 완료 후 연결)
-  - [ ] **테스트**
-    - [ ] `test_mission_done_pushes_event` — 이벤트 버퍼 push 확인 (`#[tokio::test]`)
-    - [ ] `test_mission_done_updates_db` — missions.status = 'COMPLETED' 확인 (`#[sqlx::test]`)
+- [x] **`receiver/events/mission_done.rs`** — 미션 완료 처리
+  - [x] 마지막 노드 + RESULT_SUCCESS 감지 → 미션 완료
+  - [x] `missions.status = 'COMPLETED'`, `completed_at = NOW()` DB 즉시 UPDATE
+  - [x] 이벤트 버퍼 push (`EventType::MissionComplete`)
+  - [x] `ActiveMissionMap.complete(mission_id)` 호출 → 메모리에서 제거
+  - [x] **테스트** (`tests/mission_done.rs`, DB 불필요) — 6개 테스트 전체 통과
+    - [x] `test_last_node_success_completes_mission` — 마지막 노드 SUCCESS → 이벤트 push + 맵 제거
+    - [x] `test_middle_node_success_no_completion` — 중간 노드 SUCCESS → 미션 유지
+    - [x] `test_last_node_failed_no_completion` — 마지막 노드 FAILED → 미션 유지
+    - [x] `test_no_active_mission_ignored` — 활성 미션 없는 카트 → 무시
+    - [x] `test_unknown_result_ignored` — RESULT_UNKNOWN → 무시
+    - [x] `test_empty_node_id_ignored` — 빈 node_id → 무시
 
 ---
 
@@ -238,13 +241,13 @@ web/handlers/orders.rs
 | `state/mission.rs` | 1 | ✅ 완료 |
 | `state/mission_ops.rs` | 1 | ✅ 완료 |
 | `state/event_log.rs` | 1 | ✅ 완료 |
-| `state/flush.rs` | 1 | ✅ 구현 완료, 테스트 미작성 |
+| `state/flush.rs` | 1 | ✅ 완료 |
 | `state/mod.rs` | 1 | ✅ 완료 |
 | `receiver/handler.rs` | 2 | ✅ 완료 |
 | `receiver/process.rs` | 2 | ✅ 완료 |
-| `receiver/events/state_change.rs` | 2 | ✅ 구현 완료, 테스트 미작성 |
-| `receiver/events/action_result.rs` | 2 | stub |
-| `receiver/events/mission_done.rs` | 2 | stub |
+| `receiver/events/state_change.rs` | 2 | ✅ 완료 |
+| `receiver/events/action_result.rs` | 2 | ✅ 완료 |
+| `receiver/events/mission_done.rs` | 2 | ✅ 완료 |
 | `sender/mission_builder.rs` | 3 | stub |
 | `service.rs` | 3, 5 | ✅ FleetState + WebState 주입 완료 |
 | `web/ws.rs` | 4 | stub |

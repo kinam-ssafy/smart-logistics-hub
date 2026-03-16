@@ -1,5 +1,5 @@
 use std::time::SystemTime;
-use crate::proto::fms_v1::{CartState, ActionResult};
+use crate::proto::fms_v1::{CartState, CartStatus, ActionResult};
 
 /// 이벤트 종류 (cart_status_log.event_type과 1:1 매핑)
 #[derive(Debug, Clone, PartialEq)]
@@ -61,4 +61,30 @@ pub struct CartEventLog {
     pub last_node_id: String,
     pub last_action_result: String,
     pub recorded_at: SystemTime,
+}
+
+impl CartEventLog {
+    /// CartStatus + EventType → CartEventLog 생성
+    /// last_action_result는 ActionResult 이벤트일 때만 채워지고, 나머지는 빈 문자열.
+    pub fn from_status(status: &CartStatus, event_type: EventType) -> Self {
+        let last_action_result = match event_type {
+            EventType::ActionResult | EventType::MissionComplete => {
+                action_result_to_str(status.last_action_result).to_string()
+            }
+            _ => String::new(),
+        };
+
+        Self {
+            cart_id: status.cart_id,
+            event_type,
+            x: status.x,
+            y: status.y,
+            state: cart_state_to_str(status.state).to_string(),
+            battery_level: status.battery_level,
+            current_mission_id: status.current_mission_id.clone(),
+            last_node_id: status.last_processed_node_id.clone(),
+            last_action_result,
+            recorded_at: SystemTime::now(),
+        }
+    }
 }
