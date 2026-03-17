@@ -7,6 +7,7 @@
 #include <zephyr/drivers/i2s.h>
 #include <zephyr/kernel.h>
 #include <zephyr/sys/printk.h>
+#include <zephyr/drivers/gpio.h>
 #include <string.h>
 
 #include "../kws/kws_pipeline.h"
@@ -23,14 +24,24 @@
 #define PROMPT_CAPTURE_PROGRESS_INTERVAL_SAMPLES                                  \
   ((SAMPLE_FREQUENCY + 3U) / 4U)
 #define PROMPT_PLAY_REPEAT_COUNT 5U
-#define PROMPT_CAPTURE_PAUSE_MS 6000U
-#define PROMPT_UPLOAD_HTTP_PORT 8000U
+#define PROMPT_CAPTURE_PAUSE_MS 1000U
+#define PROMPT_UPLOAD_HTTP_PORT 8001U
+#define PROMPT_CONTROL_HTTP_PORT 8000U
+#define PROMPT_OUTPUT_HTTP_PORT 8000U
 #define PROMPT_UPLOAD_RETRY_MAX 2U
 #define PROMPT_UPLOAD_RETRY_DELAY_MS 100U
 #define PROMPT_UPLOAD_QUEUE_DEPTH 1U
 #define PROMPT_UPLOAD_THREAD_STACK_SIZE 4096U
 #define PROMPT_UPLOAD_THREAD_PRIORITY 9U
+#define PROMPT_CONTROL_THREAD_STACK_SIZE 8192U
+#define PROMPT_CONTROL_THREAD_PRIORITY 9U
+#define PROMPT_CONTROL_POLL_MS 500U
+#define PROMPT_CONTROL_HTTP_PATH "/prompt"
+#define PROMPT_CONTROL_TRIGGER "PLAY"
+#define PROMPT_OUTPUT_HTTP_PATH "/audio?seq=%u"
+#define PROMPT_OUTPUT_SEGMENTS 50U
 #define PROMPT_UPLOAD_HTTP_PATH "/audio"
+#define PROMPT_RECORD_LED_NODE DT_ALIAS(led0)
 
 enum {
   PROMPT_WAV_HEADER_SIZE = 44U,
@@ -42,6 +53,7 @@ typedef enum {
   PROMPT_STATE_PRESET_PLAYING,
   PROMPT_STATE_CAPTURE_PLAYING,
   PROMPT_STATE_WAITING_RESUME,
+  PROMPT_STATE_OUTPUT_PLAYBACK,
 } audio_prompt_state_t;
 
 static volatile bool prompt_pending;
@@ -62,6 +74,15 @@ static uint32_t prompt_repeat_remaining;
 static uint32_t prompt_resample_accum;
 static uint32_t prompt_upload_seq;
 static bool prompt_upload_in_flight;
+static volatile bool prompt_output_request;
+static volatile bool prompt_output_active;
+static volatile bool prompt_control_paused;
+static uint32_t prompt_output_segment;
+static int prompt_output_http_fd = -1;
+static int16_t prompt_output_buffer[PROMPT_CAPTURE_MAX_SAMPLES];
+
+static const struct gpio_dt_spec prompt_record_led =
+    GPIO_DT_SPEC_GET_OR(PROMPT_RECORD_LED_NODE, gpios, {0});
 
 typedef struct {
   uint32_t seq_no;
@@ -75,6 +96,159 @@ K_MSGQ_DEFINE(prompt_upload_msgq, sizeof(prompt_upload_item_t),
 K_THREAD_STACK_DEFINE(prompt_upload_stack, PROMPT_UPLOAD_THREAD_STACK_SIZE);
 static struct k_thread prompt_upload_thread;
 static bool prompt_upload_thread_started;
+
+K_THREAD_STACK_DEFINE(prompt_control_stack, PROMPT_CONTROL_THREAD_STACK_SIZE);
+static struct k_thread prompt_control_thread;
+static bool prompt_control_thread_started;
+
+static uint8_t prompt_http_buffer[PROMPT_CAPTURE_MAX_SAMPLES * sizeof(int16_t) +
+                                  PROMPT_WAV_HEADER_SIZE];
+
+static void prompt_record_led_init(void) {
+  if (prompt_record_led.port == NULL) {
+    return;
+  }
+
+  if (!gpio_is_ready_dt(&prompt_record_led)) {
+    printk("prompt: record LED device is not ready\n");
+    return;
+  }
+
+  int ret = gpio_pin_configure_dt(&prompt_record_led, GPIO_OUTPUT_INACTIVE);
+  if (ret != 0) {
+    printk("prompt: failed to configure record LED: %d\n", ret);
+  }
+}
+
+static void prompt_record_led_set(bool on) {
+  if ((prompt_record_led.port == NULL) || !gpio_is_ready_dt(&prompt_record_led)) {
+    return;
+  }
+
+  (void)gpio_pin_set_dt(&prompt_record_led, (int)on);
+}
+
+static void audio_prompt_start_output_mode(void);
+static void audio_prompt_fill_output_block(int16_t *dst, uint32_t dst_samples);
+
+static void audio_prompt_output_http_close(void) {
+  if (prompt_output_http_fd >= 0) {
+    http_get_ipv4_session_close(&prompt_output_http_fd);
+  }
+}
+
+static int audio_prompt_output_http_open(void) {
+  if (prompt_output_http_fd >= 0) {
+    return 0;
+  }
+
+  return http_get_ipv4_session_open(SERVER_ADDR, PROMPT_OUTPUT_HTTP_PORT,
+                                   &prompt_output_http_fd);
+}
+
+static void audio_prompt_output_mode_request(void) {
+  prompt_output_request = true;
+}
+
+static void audio_prompt_control_set_paused(bool paused) {
+  prompt_control_paused = paused;
+}
+
+static void audio_prompt_control_entry(void *arg1, void *arg2, void *arg3) {
+  ARG_UNUSED(arg1);
+  ARG_UNUSED(arg2);
+  ARG_UNUSED(arg3);
+
+  while (1) {
+    if (prompt_control_paused) {
+      k_msleep(PROMPT_CONTROL_POLL_MS);
+      continue;
+    }
+
+    char body[64];
+    http_get_result_t res = {0};
+    int rc = http_get_ipv4(SERVER_ADDR, PROMPT_CONTROL_HTTP_PORT, PROMPT_CONTROL_HTTP_PATH,
+                           body, sizeof(body), &res);
+
+    if ((rc == 0) && (res.status_code >= 200) && (res.status_code < 300)) {
+      if (strstr(body, PROMPT_CONTROL_TRIGGER) != NULL) {
+        printk("prompt: control trigger received\n");
+        audio_prompt_output_mode_request();
+      }
+    }
+
+    k_msleep(PROMPT_CONTROL_POLL_MS);
+  }
+}
+
+static bool audio_prompt_fetch_output_chunk(uint32_t segment_idx,
+                                           int16_t *out_samples,
+                                           uint32_t out_capacity,
+                                           uint32_t *out_sample_count) {
+  if ((out_samples == NULL) || (out_capacity == 0U) || (out_sample_count == NULL)) {
+    return false;
+  }
+
+  char path[64];
+  int path_len = snprintk(path, sizeof(path), PROMPT_OUTPUT_HTTP_PATH, segment_idx);
+  if (path_len <= 0 || (size_t)path_len >= sizeof(path)) {
+    return false;
+  }
+
+  http_get_result_t res = {0};
+  if (prompt_output_http_fd < 0 && (audio_prompt_output_http_open() != 0)) {
+    return false;
+  }
+
+  int rc = http_get_ipv4_session_get(SERVER_ADDR, prompt_output_http_fd, path,
+                                     (char *)prompt_http_buffer, sizeof(prompt_http_buffer),
+                                     &res);
+
+  if (rc != 0) {
+    audio_prompt_output_http_close();
+    if (audio_prompt_output_http_open() == 0) {
+      rc = http_get_ipv4_session_get(SERVER_ADDR, prompt_output_http_fd, path,
+                                     (char *)prompt_http_buffer, sizeof(prompt_http_buffer),
+                                     &res);
+    }
+  }
+
+  if ((rc != 0) || (res.status_code < 200) || (res.status_code >= 300) ||
+      (res.body_bytes <= 0)) {
+    printk("prompt: output fetch failed seq=%u rc=%d status=%d body_bytes=%d\n",
+           segment_idx, rc, res.status_code, res.body_bytes);
+    return false;
+  }
+
+  const uint8_t *pcm = prompt_http_buffer;
+  uint32_t pcm_bytes = (uint32_t)res.body_bytes;
+  uint32_t sample_count = 0U;
+
+  if ((pcm_bytes >= PROMPT_WAV_HEADER_SIZE) &&
+      (memcmp(prompt_http_buffer, "RIFF", 4U) == 0)) {
+    pcm = prompt_http_buffer + PROMPT_WAV_HEADER_SIZE;
+    if (pcm_bytes <= PROMPT_WAV_HEADER_SIZE) {
+      printk("prompt: output fetch invalid wav payload seq=%u bytes=%u\n",
+             segment_idx, pcm_bytes);
+      return false;
+    }
+    pcm_bytes -= PROMPT_WAV_HEADER_SIZE;
+  }
+
+  sample_count = pcm_bytes / sizeof(int16_t);
+  if (sample_count == 0U) {
+    printk("prompt: output fetch zero samples seq=%u body_bytes=%u\n",
+           segment_idx, pcm_bytes);
+    return false;
+  }
+  if (sample_count > out_capacity) {
+    sample_count = out_capacity;
+  }
+
+  memcpy(out_samples, pcm, sample_count * sizeof(int16_t));
+  *out_sample_count = sample_count;
+  return true;
+}
 
 static void write_u16_le(uint8_t *p, uint16_t v) {
   p[0] = (uint8_t)(v & 0xFFU);
@@ -235,6 +409,7 @@ static bool audio_prompt_queue_capture(const int16_t *samples,
 }
 
 static void audio_prompt_start(void) {
+  audio_prompt_control_set_paused(true);
   prompt_pending = false;
   prompt_active = true;
   prompt_state = PROMPT_STATE_RECORDING;
@@ -248,13 +423,51 @@ static void audio_prompt_start(void) {
   prompt_repeat_remaining = 0U;
   prompt_resample_accum = 0U;
   prompt_last_play_samples = 0U;
+  prompt_record_led_set(1U);
   kws_pipeline_set_input_paused(true);
   printk("prompt: capture_start\n");
 }
 
+static void audio_prompt_start_output_mode(void) {
+  audio_prompt_control_set_paused(true);
+  if (prompt_active || prompt_output_active) {
+    return;
+  }
+
+  if (audio_prompt_output_http_open() != 0) {
+    printk("prompt: failed to open output HTTP session\n");
+    audio_prompt_control_set_paused(false);
+    return;
+  }
+
+  prompt_output_active = true;
+  prompt_output_request = false;
+  prompt_output_segment = 0U;
+  prompt_last_play_samples = 0U;
+  prompt_src_ptr = NULL;
+  prompt_src_len = 0U;
+  prompt_src_index = 0U;
+  prompt_repeat_remaining = 0U;
+  prompt_resample_accum = 0U;
+  prompt_capture_count = 0U;
+  prompt_capture_segment_index = 0U;
+  prompt_recorded_len = 0U;
+  prompt_capture_wait_start_ms = 0U;
+  prompt_pending = false;
+  prompt_state = PROMPT_STATE_OUTPUT_PLAYBACK;
+  prompt_active = true;
+  prompt_record_led_set(1U);
+  kws_pipeline_set_input_paused(true);
+  printk("prompt: output_start\n");
+}
+
 static void audio_prompt_stop(void) {
+  audio_prompt_control_set_paused(false);
+  audio_prompt_output_http_close();
   prompt_state = PROMPT_STATE_IDLE;
   prompt_active = false;
+  prompt_output_active = false;
+  prompt_output_request = false;
   prompt_pending = false;
   prompt_src_ptr = NULL;
   prompt_src_len = 0U;
@@ -264,8 +477,59 @@ static void audio_prompt_stop(void) {
   prompt_resample_accum = 0U;
   prompt_src_sample_rate = 0U;
   prompt_capture_wait_start_ms = 0U;
+  prompt_record_led_set(0U);
   kws_pipeline_set_input_paused(false);
   printk("prompt: done samples=%u\n", prompt_last_play_samples);
+}
+
+static void audio_prompt_fill_output_block(int16_t *dst, uint32_t dst_samples) {
+  if (prompt_output_segment >= PROMPT_OUTPUT_SEGMENTS) {
+    audio_prompt_stop();
+    return;
+  }
+
+  if ((prompt_src_ptr == NULL) || (prompt_src_len == 0U) ||
+      (prompt_src_index >= prompt_src_len)) {
+    uint32_t got = 0U;
+    if (audio_prompt_fetch_output_chunk(prompt_output_segment, prompt_output_buffer,
+                                       PROMPT_CAPTURE_MAX_SAMPLES, &got)) {
+      prompt_output_segment++;
+      prompt_src_ptr = prompt_output_buffer;
+      prompt_src_len = got;
+      prompt_src_index = 0U;
+      prompt_resample_accum = 0U;
+      printk("prompt: output segment=%u/%u len=%u\n",
+             prompt_output_segment, PROMPT_OUTPUT_SEGMENTS, got);
+    } else {
+      printk("prompt: output segment=%u fetch failed\n", prompt_output_segment);
+      audio_prompt_stop();
+      return;
+    }
+  }
+
+  if ((prompt_src_ptr == NULL) || (prompt_src_len == 0U) ||
+      (prompt_src_index >= prompt_src_len)) {
+    audio_prompt_stop();
+    return;
+  }
+
+  for (uint32_t i = 0U; i < dst_samples; i++) {
+    if (prompt_src_index < prompt_src_len) {
+      dst[i] = prompt_src_ptr[prompt_src_index++];
+      prompt_last_play_samples++;
+    } else {
+      dst[i] = 0;
+    }
+  }
+
+  if (prompt_src_index >= prompt_src_len) {
+    prompt_src_ptr = NULL;
+  }
+
+  if (prompt_output_segment >= PROMPT_OUTPUT_SEGMENTS &&
+      prompt_src_index >= prompt_src_len) {
+    audio_prompt_stop();
+  }
 }
 
 static void audio_prompt_fill_block(int16_t *dst, uint32_t dst_samples) {
@@ -348,12 +612,28 @@ void audio_prompt_request_greeting(void) {
     return;
   }
 
+  audio_prompt_control_set_paused(true);
   printk("prompt: request\n");
   prompt_pending = true;
 }
 
 bool audio_prompt_is_busy(void) {
-  return prompt_pending || prompt_active || prompt_upload_in_flight;
+  return prompt_pending || prompt_active || prompt_output_active ||
+         prompt_upload_in_flight;
+}
+
+static void audio_prompt_start_control_thread(void) {
+  if (prompt_control_thread_started) {
+    return;
+  }
+
+  prompt_control_thread_started = true;
+  k_thread_create(&prompt_control_thread, prompt_control_stack,
+                  K_THREAD_STACK_SIZEOF(prompt_control_stack),
+                  audio_prompt_control_entry, NULL, NULL, NULL,
+                  PROMPT_CONTROL_THREAD_PRIORITY, 0, K_NO_WAIT);
+  k_thread_name_set(&prompt_control_thread, "prompt_control");
+  printk("prompt: control worker thread started\n");
 }
 
 bool audio_app_init(struct audio_app *app) {
@@ -392,8 +672,14 @@ bool audio_app_init(struct audio_app *app) {
   app->config.mem_slab = audio_internal_mem_slab();
   app->config.block_size = BLOCK_SIZE;
   app->config.timeout = I2S_TIMEOUT_MS;
+  prompt_record_led_init();
   prompt_state = PROMPT_STATE_IDLE;
+  prompt_output_request = false;
+  prompt_output_active = false;
+  prompt_control_paused = false;
+  prompt_output_http_fd = -1;
   audio_prompt_start_uploader_thread();
+  audio_prompt_start_control_thread();
 
   return audio_internal_configure_streams(app->i2s_dev_rx, app->i2s_dev_tx,
                                           &app->config);
@@ -434,6 +720,11 @@ bool audio_run_streaming(struct audio_app *app, audio_capture_hook_t capture_hoo
     if (ret < 0) {
       printk("Failed to read data: %d\n", ret);
       break;
+    }
+
+    if (prompt_output_request && !prompt_active &&
+        prompt_state == PROMPT_STATE_IDLE) {
+      audio_prompt_start_output_mode();
     }
 
     if (prompt_pending && !prompt_active) {
@@ -492,6 +783,8 @@ bool audio_run_streaming(struct audio_app *app, audio_capture_hook_t capture_hoo
         for (uint32_t i = 0U; i < sample_count; i++) {
           ((int16_t *)mem_block)[i] = 0;
         }
+      } else if (prompt_state == PROMPT_STATE_OUTPUT_PLAYBACK) {
+        audio_prompt_fill_output_block((int16_t *)mem_block, sample_count);
       } else {
         audio_prompt_fill_block((int16_t *)mem_block, sample_count);
       }
