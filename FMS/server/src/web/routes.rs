@@ -1,6 +1,8 @@
 use axum::{routing::get, Router, Json};
 use axum::extract::State;
+use axum::http::{self, HeaderValue};
 use serde_json::{json, Value};
+use tower_http::cors::{CorsLayer, AllowOrigin};
 
 use super::state::AppState;
 use super::ws::ws_cart_handler;
@@ -20,6 +22,21 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
+fn cors_layer() -> CorsLayer {
+    let origin = std::env::var("CORS_ORIGIN")
+        .unwrap_or_else(|_| "http://localhost:3000".to_string());
+
+    let origins: Vec<HeaderValue> = origin
+        .split(',')
+        .filter_map(|s| s.trim().parse().ok())
+        .collect();
+
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::list(origins))
+        .allow_methods([http::Method::GET, http::Method::POST])
+        .allow_headers([http::header::CONTENT_TYPE])
+}
+
 pub fn build_router(state: AppState) -> Router {
     Router::new()
         // Health check
@@ -35,5 +52,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/dashboard/missions", get(get_missions))
         .route("/api/dashboard/carts", get(get_carts))
         .route("/api/dashboard/inventory", get(get_inventory))
+        .layer(cors_layer())
         .with_state(state)
 }
