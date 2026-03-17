@@ -8,6 +8,7 @@ use crate::proto::fms_v1::{
     CartStatus, MissionCommand,
 };
 use crate::receiver::CartStatusHandler;
+use crate::sender::CommandRouter;
 use crate::state::FmsState;
 use crate::web::WebState;
 
@@ -15,13 +16,13 @@ pub struct FmsService {
     pub pool: PgPool,
     pub fms: FmsState,
     pub web: WebState,
+    pub router: CommandRouter,
 }
 
 #[tonic::async_trait]
 impl FleetManagement for FmsService {
     type ControlStreamStream = ReceiverStream<Result<MissionCommand, Status>>;
 
-    // 카트가 연결되면 호출됨. CartStatusHandler spawn + MissionCommand 스트림 반환
     async fn control_stream(
         &self,
         request: Request<Streaming<CartStatus>>,
@@ -35,6 +36,7 @@ impl FleetManagement for FmsService {
             self.web.clone(),
             in_stream,
             tx,
+            self.router.clone(),
         ));
 
         Ok(Response::new(ReceiverStream::new(rx)))

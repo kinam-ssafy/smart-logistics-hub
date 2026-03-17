@@ -1,5 +1,5 @@
 mod command;
 mod estop;
-pub mod mission_builder;
+pub mod mission;
 
-pub use command::CommandSender;
+pub use command::CommandRouter;

@@ -1,5 +1,5 @@
-mod ws;
-mod routes;
+pub mod ws;
+pub mod routes;
 mod state;
 mod handlers;
 

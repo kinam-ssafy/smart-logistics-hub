@@ -4,7 +4,7 @@ use tokio_stream::StreamExt;
 use sqlx::PgPool;
 
 use crate::proto::fms_v1::{CartStatus, MissionCommand};
-use crate::sender::CommandSender;
+use crate::sender::CommandRouter;
 use crate::state::FmsState;
 use crate::web::WebState;
 use super::process::process_status;
@@ -20,14 +20,24 @@ impl CartStatusHandler {
         web: WebState,
         mut stream: S,
         tx: mpsc::Sender<Result<MissionCommand, Status>>,
+        router: Option<CommandRouter>,
     ) where
         S: tokio_stream::Stream<Item = Result<CartStatus, Status>> + Unpin + Send,
     {
+        let mut cart_id: Option<i32> = None;
+
         while let Some(Ok(status)) = stream.next().await {
+            // 첫 메시지에서 cart_id 확인 → CommandRouter에 등록
+            if cart_id.is_none() {
+                cart_id = Some(status.cart_id);
+                if let Some(ref r) = router {
+                    r.register(status.cart_id, tx.clone()).await;
+                }
+            }
+
             // 1. 이벤트 처리 — 이전 캐시 상태와 비교해야 하므로 update() 보다 먼저 실행
             if let Some(cmd) = process_status(&pool, &fms, &status).await {
-                let sender = CommandSender { tx: tx.clone() };
-                sender.send_mission(cmd).await;
+                let _ = tx.send(Ok(cmd)).await;
             }
 
             // 2. 캐시 업데이트 (이벤트 처리 완료 후)
@@ -35,6 +45,11 @@ impl CartStatusHandler {
 
             // 3. WebSocket 클라이언트에 브로드캐스트 (수신자 없으면 무시)
             let _ = web.cart_tx.send(status.clone());
+        }
+
+        // 스트림 종료 → CommandRouter에서 제거
+        if let (Some(id), Some(r)) = (cart_id, router) {
+            r.unregister(id).await;
         }
     }
 
@@ -45,7 +60,8 @@ impl CartStatusHandler {
         web: WebState,
         stream: Streaming<CartStatus>,
         tx: mpsc::Sender<Result<MissionCommand, Status>>,
+        router: CommandRouter,
     ) {
-        Self::run(pool, fms, web, stream, tx).await;
+        Self::run(pool, fms, web, stream, tx, Some(router)).await;
     }
 }

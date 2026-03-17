@@ -7,7 +7,7 @@ mod mission_ops;
 
 pub use cached_cart::CachedCartState;
 pub use cart::CartStateCache;
-pub use event_log::{CartEventLog, EventType, cart_state_to_str, action_result_to_str};
+pub use event_log::{CartEventLog, EventType, cart_state_to_str, action_result_to_str, action_type_to_str};
 pub use mission::{ActiveMissionMap, ActiveMission, ActiveNode};
 
 use std::sync::Arc;

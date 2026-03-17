@@ -25,7 +25,7 @@ web/handlers/orders.rs
     ├─ state/cart.rs  → IDLE 카트 선택
     ├─ sender/mission_builder.rs → 미션 노드 조립
     ├─ DB: missions + mission_nodes INSERT
-    └─ service.rs::CommandSender → MissionCommand 전송 → [로봇 카트]
+    └─ sender/command.rs::CommandRouter → MissionCommand 전송 → [로봇 카트]
 
 [세션 라이프사이클]
     서버 시작 → simulation_sessions INSERT (session_id 생성)
@@ -164,31 +164,42 @@ web/handlers/orders.rs
 ### Phase 3 — 명령 발송 (Sender)
 *receiver가 미션 완료를 감지한 뒤, 또는 웹에서 주문이 오면 여기서 미션을 만든다.*
 
-- [ ] **`sender/mission_builder.rs`** — 주문 → MissionCommand 조립
-  - [ ] 함수 시그니처 확정: `build_mission(pool, cart_id, order_id) -> Option<MissionCommand>`
-  - [ ] `order_lines` 조회 → 피킹 대상 item_id 목록 추출
-  - [ ] `totes` 조회 → quantity > 0 인 Tote 선택 (shelf_slot_waypoints ROS2 좌표 포함)
-  - [ ] `map_zones` 조회 → DROPOFF 좌표, CHARGE(home_zone_id) 좌표
-  - [ ] 노드 순서 조립: `PICKUP(× N) → DROPOFF → CHARGE`
-  - [ ] `missions` + `mission_nodes` DB INSERT
-  - [ ] `MissionCommand` 반환
-  - [ ] **테스트** (`#[sqlx::test]`, fixtures: items/totes/zones/order)
-    - [ ] `test_build_mission_node_sequence` — 노드 순서 PICKUP→DROPOFF→CHARGE 확인
-    - [ ] `test_build_mission_inserts_to_db` — missions + mission_nodes 레코드 생성 확인
-    - [ ] `test_build_mission_none_when_no_stock` — 재고 0 시 None 반환
+- [x] **`sender/mission/builder.rs`** — 주문 → MissionCommand 조립
+  - [x] 함수 시그니처: `build_mission(pool, fms, cart_id, order_id) -> Option<MissionCommand>`
+  - [x] `order_query.rs` — order_lines PENDING 라인 조회
+  - [x] `tote_query.rs` — totes + shelf_slot_waypoints 조인 → 피킹 대상 Tote 선택
+  - [x] `zone_query.rs` — map_zones DROPOFF/CHARGE 좌표 조회 (`tokio::join!` 병렬)
+  - [x] `node_builder.rs` — PICKUP/DROPOFF/CHARGE MissionNode 생성
+  - [x] `mission_query.rs` — missions + mission_nodes 트랜잭션 INSERT (실패 시 롤백)
+  - [x] `MissionCommand` 반환 (DB 실패 시 None)
+  - [ ] **테스트** (DB 필요 — Phase 6에서 통합 검증)
 
-- [ ] **`service.rs`** — `CommandSender` 를 외부에서 주입 가능하도록
-  - [ ] `web/handlers/orders.rs`에서도 미션을 발급할 수 있도록 공유 채널 설계
+- [x] **`sender/command.rs`** — `CommandRouter` (cart-ID 기반 채널 레지스트리)
+  - [x] `register(cart_id, tx)` / `unregister(cart_id)` — 카트 연결/해제
+  - [x] `send_to_cart(cart_id, cmd) -> bool` — 특정 카트에 MissionCommand 전송
+  - [x] `connected_carts() -> Vec<i32>` — 현재 연결된 카트 목록
+  - [x] **테스트** (`tests/command_router.rs`, DB 없음) — 5개 테스트 전체 통과
+
+- [x] **`sender/estop.rs`** — 긴급 정지/재개 명령
+  - [x] `send_estop(cart_id)` / `send_resume(cart_id)` — CommandRouter 활용
+
+- [x] **`service.rs`** — CommandRouter 주입
+  - [x] `FmsService`에 `router: CommandRouter` 필드 추가
+  - [x] `handler.rs`에서 `router` 받아 첫 메시지 시 register, 스트림 종료 시 unregister
+  - [x] web에서도 `CommandRouter.send_to_cart()`로 미션 발급 가능
+
+- [x] **`sender/mission/node_builder.rs`** — 테스트
+  - [x] **테스트** (`tests/node_builder.rs`, DB 없음) — 5개 테스트 전체 통과
 
 ---
 
 ### Phase 4 — 웹 레이어 (Web Layer)
 *대시보드와 주문 수신. Sender가 있어야 미션 발급까지 완성된다.*
 
-- [ ] **`web/ws.rs`** — WebSocket 핸들러 구현
-  - [ ] axum WebSocket upgrade 처리
-  - [ ] `WebState.cart_tx.subscribe()` → 수신 루프
-  - [ ] CartStatus JSON 직렬화 → 클라이언트 전송
+- [x] **`web/ws.rs`** — WebSocket 핸들러 구현
+  - [x] axum WebSocket upgrade 처리
+  - [x] `WebState.cart_tx.subscribe()` → 수신 루프
+  - [x] CartStatus JSON 직렬화 → 클라이언트 전송
 
 - [ ] **`web/handlers/sessions.rs`** — 세션 조회 (시작/종료는 서버 라이프사이클)
   - [ ] `GET /api/sessions` → 목록 조회
@@ -199,7 +210,7 @@ web/handlers/orders.rs
   - [ ] 요청 바디 파싱 (order_number, priority, lines: [{item_id, quantity}])
   - [ ] `orders` + `order_lines` INSERT
   - [ ] 재고 확인 → IDLE 카트 선택 → `mission_builder::build_mission()` 호출
-  - [ ] `CommandSender`로 MissionCommand 전송
+  - [ ] `CommandRouter`로 MissionCommand 전송
 
 - [ ] **`web/handlers/dashboard.rs`** — 집계 조회
   - [ ] `GET /api/dashboard/orders` → 상태별 주문 수
@@ -207,7 +218,7 @@ web/handlers/orders.rs
   - [ ] `GET /api/dashboard/carts` → 카트별 현재 상태
   - [ ] `GET /api/dashboard/inventory` → 재고 현황 집계
 
-- [ ] **`web/routes.rs`** — axum Router 조립
+- [ ] **`web/routes.rs`** — axum Router 조립 (WebSocket 라우트 완료, REST 라우트 미완)
 
 ---
 
@@ -248,9 +259,17 @@ web/handlers/orders.rs
 | `receiver/events/state_change.rs` | 2 | ✅ 완료 |
 | `receiver/events/action_result.rs` | 2 | ✅ 완료 |
 | `receiver/events/mission_done.rs` | 2 | ✅ 완료 |
-| `sender/mission_builder.rs` | 3 | stub |
-| `service.rs` | 3, 5 | ✅ FleetState + WebState 주입 완료 |
-| `web/ws.rs` | 4 | stub |
+| `sender/mission/builder.rs` | 3 | ✅ 완료 |
+| `sender/mission/node_builder.rs` | 3 | ✅ 완료 |
+| `sender/mission/order_query.rs` | 3 | ✅ 완료 |
+| `sender/mission/tote_query.rs` | 3 | ✅ 완료 |
+| `sender/mission/zone_query.rs` | 3 | ✅ 완료 |
+| `sender/mission/mission_query.rs` | 3 | ✅ 완료 |
+| `sender/command.rs` | 3 | ✅ 완료 |
+| `sender/estop.rs` | 3 | ✅ 완료 |
+| `service.rs` | 3, 5 | ✅ CommandRouter + FleetState + WebState 주입 완료 |
+| `web/ws.rs` | 4 | ✅ 완료 |
+| `web/routes.rs` | 4 | 🔧 WebSocket 라우트 완료, REST 미완 |
 | `web/handlers/sessions.rs` | 4 | stub (조회만, 시작/종료는 서버 라이프사이클) |
 | `web/handlers/orders.rs` | 4 | stub |
 | `web/handlers/dashboard.rs` | 4 | stub |

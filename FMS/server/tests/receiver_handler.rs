@@ -37,7 +37,7 @@ async fn test_handler_broadcasts_cart_status() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fms, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx, None).await;
 
     let received = rx.recv().await.unwrap();
     assert_eq!(received.cart_id, 7);
@@ -63,7 +63,7 @@ async fn test_handler_broadcasts_multiple_statuses() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fms, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx, None).await;
 
     assert_eq!(rx.recv().await.unwrap().cart_id, 1);
     assert_eq!(rx.recv().await.unwrap().cart_id, 2);
@@ -83,7 +83,7 @@ async fn test_handler_updates_cart_cache() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fms.clone(), web, stream, tx).await;
+    CartStatusHandler::run(pool, fms.clone(), web, stream, tx, None).await;
 
     let carts = fms.carts.read().await;
     let entry = carts.entries.get(&5).unwrap();
@@ -108,7 +108,7 @@ async fn test_handler_skips_stream_errors() {
         .connect_lazy("postgres://fms:***REDACTED***@localhost:5432/fms")
         .unwrap();
 
-    CartStatusHandler::run(pool, fms, web, stream, tx).await;
+    CartStatusHandler::run(pool, fms, web, stream, tx, None).await;
 
     // 에러 이후에도 정상 항목은 브로드캐스트되지 않는다
     // (while let Some(Ok(...)) — Err에서 루프 탈출)

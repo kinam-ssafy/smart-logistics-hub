@@ -1,5 +1,6 @@
 use fms_sever::db;
 use fms_sever::proto::fms_v1::fleet_management_server::FleetManagementServer;
+use fms_sever::sender::CommandRouter;
 use fms_sever::service::FmsService;
 use fms_sever::state::{FmsState, flush};
 use fms_sever::web::WebState;
@@ -14,6 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let fms = FmsState::new();
     let web = WebState::new();
+    let router = CommandRouter::new();
 
     // 세션 시작
     let session_name = format!("session_{}", chrono::Local::now().format("%Y%m%d_%H%M%S"));
@@ -31,6 +33,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             pool: pool.clone(),
             fms: fms.clone(),
             web,
+            router: router.clone(),
         }))
         .serve_with_shutdown(addr, async {
             tokio::signal::ctrl_c().await.ok();

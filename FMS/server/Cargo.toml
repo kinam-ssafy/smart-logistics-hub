@@ -38,6 +38,18 @@ tokio-stream = "0.1"
 # - 세션 이름 생성, 이벤트 타임스탬프 등
 chrono = "0.4"
 
+# HTTP/WebSocket 서버 프레임워크
+# - REST API + WebSocket 핸들러
+axum = { version = "0.8", features = ["ws"] }
+
+# JSON 직렬화/역직렬화
+# - REST API 요청/응답, WebSocket 메시지
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# axum 서버가 내부적으로 사용하는 HTTP 서비스 추상화
+tower-http = { version = "0.6", features = ["cors"] }
+
 # ─────────────────────────────────────────────
 # 빌드 시에만 필요한 라이브러리들 (실행 바이너리에는 포함 안 됨)
 # ─────────────────────────────────────────────

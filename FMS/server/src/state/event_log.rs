@@ -1,5 +1,5 @@
 use std::time::SystemTime;
-use crate::proto::fms_v1::{CartState, CartStatus, ActionResult};
+use crate::proto::fms_v1::{CartState, CartStatus, ActionResult, ActionType};
 
 /// 이벤트 종류 (cart_status_log.event_type과 1:1 매핑)
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +44,18 @@ pub fn action_result_to_str(result: i32) -> &'static str {
         r if r == ActionResult::ResultPickupFailed as i32  => "RESULT_PICKUP_FAILED",
         r if r == ActionResult::ResultPathBlocked as i32   => "RESULT_PATH_BLOCKED",
         _                                                  => "RESULT_UNKNOWN",
+    }
+}
+
+/// proto ActionType int → DB VARCHAR
+pub fn action_type_to_str(action: i32) -> &'static str {
+    match action {
+        a if a == ActionType::ActionPickup as i32      => "ACTION_PICKUP",
+        a if a == ActionType::ActionDropoff as i32     => "ACTION_DROPOFF",
+        a if a == ActionType::ActionCharge as i32      => "ACTION_CHARGE",
+        a if a == ActionType::ActionHumanAssist as i32 => "ACTION_HUMAN_ASSIST",
+        a if a == ActionType::ActionRestock as i32     => "ACTION_RESTOCK",
+        _                                              => "ACTION_NONE",
     }
 }
 
