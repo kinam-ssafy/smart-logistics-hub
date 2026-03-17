@@ -3,11 +3,11 @@
 #   - Rust toolchain + protoc 설치
 #   - 의존성 레이어 캐싱 후 소스 빌드
 # =============================================================
-FROM rust:1.85-bookworm AS builder
+FROM rust:1.88-bookworm AS builder
 
 # protoc (protobuf 컴파일러) 설치 — tonic-build가 빌드 시 필요
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    protobuf-compiler \
+    protobuf-compiler libprotobuf-dev \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
