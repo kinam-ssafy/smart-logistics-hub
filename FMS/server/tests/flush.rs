@@ -98,16 +98,23 @@ async fn test_finish_session_bulk_inserts_events() {
     cleanup(&pool, session_id).await;
 }
 
-/// finish_session 후 세션 status = 'COMPLETED'
+/// finish_session 후 session_id가 0으로 리셋됨
+/// (세션 상태 COMPLETED 마킹은 Python 스크립트가 담당)
 #[tokio::test]
-async fn test_finish_session_marks_completed() {
+async fn test_finish_session_resets_session_id() {
     let pool = test_pool().await;
     let fms = FmsState::new();
 
-    let session_id = flush::start_session(&pool, &fms, "test_complete").await;
+    let session_id = flush::start_session(&pool, &fms, "test_reset").await;
+    assert!(session_id > 0);
 
     flush::finish_session(&pool, &fms).await;
 
+    // session_id가 0으로 리셋됨
+    let stored = fms.session_id.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(stored, 0);
+
+    // DB에서 세션은 RUNNING 상태로 남아있음 (Python이 COMPLETED로 변경)
     let status: String = sqlx::query_scalar(
         "SELECT status FROM simulation_sessions WHERE session_id = $1"
     )
@@ -115,17 +122,7 @@ async fn test_finish_session_marks_completed() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(status, "COMPLETED");
-
-    // finished_at이 설정됨
-    let has_finished_at: bool = sqlx::query_scalar(
-        "SELECT finished_at IS NOT NULL FROM simulation_sessions WHERE session_id = $1"
-    )
-    .bind(session_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(has_finished_at);
+    assert_eq!(status, "RUNNING");
 
     cleanup(&pool, session_id).await;
 }

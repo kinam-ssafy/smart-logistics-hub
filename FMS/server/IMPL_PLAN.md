@@ -270,27 +270,34 @@ receiver/handler.rs::CartStatusHandler::run()
 
 ### Phase 5 — 통합 + 서버 기동
 
-- [ ] **`main.rs`** — 전체 조립 (세션 관리 제거, 스케줄러 리스너 추가)
-  - [x] `FmsState::new()` + `WebState::new()` 생성
-  - [ ] ~~서버 시작 시 `flush::start_session()` 호출~~ → 제거 (Python이 담당)
-  - [ ] ~~`serve_with_shutdown()` + `ctrl_c` → `flush::finish_session()` 호출~~ → `end_session` notify로 대체
-  - [ ] gRPC 서버 + axum 웹 서버 + PgListener를 `tokio::select!`로 동시 실행
-  - [ ] `Ctrl+C` → 서버 graceful shutdown (세션 종료와 무관)
+- [x] **`main.rs`** — 전체 조립 (세션 관리 제거, 스케줄러 리스너 추가)
+  - [x] `FmsState::new()` + `WebState::new()` + `CommandRouter::new()` 생성
+  - [x] `flush::start_session()` 제거 (Python이 담당)
+  - [x] `flush::finish_session()` 제거 → `end_session` pg_notify로 대체
+  - [x] `tokio::spawn(scheduler::run())` — PgListener 백그라운드 실행
+  - [x] `tokio::select!` — gRPC(:8001) + axum(:8080) 동시 실행
+  - [x] `Ctrl+C` → graceful shutdown (세션 종료와 무관)
 
 ---
 
 ### Phase 6 — 검증
-- [ ] `docker-compose up` → DB 기동 확인
-- [ ] `cargo run` → FMS 서버 기동 확인 (세션 없이 대기 상태)
-- [ ] **`cargo test`** → 전체 테스트 통과 확인
+- [x] `docker-compose up` → DB 기동 확인
+- [x] `cargo run` → FMS 서버 기동 확인 (세션 없이 대기 상태)
+  - [x] `localhost` → `127.0.0.1` 변경 (Windows IPv6 resolve 이슈 해결)
+- [x] **`cargo test`** → 62개 전체 테스트 통과 확인
+- [x] REST API 검증 (curl):
+  - [x] `GET /api/sessions` → 200 OK
+  - [x] `GET /api/sessions/{id}/result` → 200 OK (세션 상세 + 통계)
+  - [x] `GET /api/dashboard/orders` → 200 OK
+  - [x] `GET /api/dashboard/missions` → 200 OK
+  - [x] `GET /api/dashboard/carts` → 200 OK
+  - [x] `GET /api/dashboard/inventory` → 200 OK
 - [ ] Unity + ROS2 + gRPC 연결 → CartStatus 수신 확인
 - [ ] `python scripts/simulate.py` 실행 → 세션 생성 + 주문 생성 확인
 - [ ] pg_notify 수신 → 미션 자동 발급 → 카트에 MissionCommand 전달 확인
 - [ ] IDLE 카트 전환 시 PENDING 주문 자동 재시도 확인
 - [ ] 시뮬레이션 완료 → 세션 COMPLETED + 이벤트 flush 확인
 - [ ] WebSocket 연결 → CartStatus 실시간 수신 확인
-- [ ] `GET /api/sessions/{id}/result` → 세션 결과 집계 확인
-- [ ] `GET /api/sessions/compare` → 세션 간 비교 확인
 
 ---
 
@@ -327,4 +334,4 @@ receiver/handler.rs::CartStatusHandler::run()
 | `scheduler.rs` | 4.5-B | ✅ 완료 (PgListener + try_dispatch) |
 | `receiver/handler.rs` | 4.5-B | ✅ IDLE 전환 시 try_dispatch 호출 추가 완료 |
 | `scripts/simulate.py` | 4.5-C | ✅ 완료 (DB/FMS 검증 + 세션 + 주문 + 대기 + 종료) |
-| `main.rs` | 5 | 🔧 세션 관리 제거, gRPC+axum+PgListener 동시 실행 필요 |
+| `main.rs` | 5 | ✅ 완료 (gRPC+axum+PgListener 동시 실행, 세션 관리 제거) |
