@@ -47,12 +47,12 @@ const SEV_META: Record<
   },
 }
 
-const TYPE_ICON: Record<string, string> = {
-  PICKUP_FAILED:         '📦',
-  PATH_BLOCKED:          '🚧',
-  BATTERY_LOW:           '🔋',
-  CART_ERROR:            '🤖',
-  HUMAN_ASSIST_REQUIRED: '🙋',
+const TYPE_LABEL: Record<string, string> = {
+  PICKUP_FAILED:         'PKG',
+  PATH_BLOCKED:          'PATH',
+  BATTERY_LOW:           'BATT',
+  CART_ERROR:            'BOT',
+  HUMAN_ASSIST_REQUIRED: 'HELP',
 }
 
 function timeAgo(iso: string) {
@@ -67,8 +67,8 @@ export function AlertPanel({
   maxRows = 8,
   className,
 }: {
-  alerts:    AlertItem[]
-  maxRows?:  number
+  alerts:     AlertItem[]
+  maxRows?:   number
   className?: string
 }) {
   const critCount = alerts.filter((a) => a.severity === 'CRITICAL').length
@@ -79,7 +79,7 @@ export function AlertPanel({
     <div
       className={`bg-slate-900 border border-white/[0.06] rounded-2xl shadow-xl shadow-black/30 p-6 h-full flex flex-col gap-4${className ? ` ${className}` : ''}`}
     >
-      {/* Section label */}
+      {/* Header */}
       <p className="text-[11px] font-bold tracking-widest uppercase text-slate-500">알림</p>
 
       {/* Severity count badges */}
@@ -110,14 +110,18 @@ export function AlertPanel({
       {/* Alert list */}
       <div className="flex flex-col gap-2 flex-1 overflow-y-auto pr-0.5">
         {alerts.slice(0, maxRows).map((alert) => {
-          const meta = SEV_META[alert.severity]
-          const icon = TYPE_ICON[alert.alert_type] ?? '⚠'
+          const meta  = SEV_META[alert.severity]
+          const tag   = TYPE_LABEL[alert.alert_type] ?? '---'
           return (
             <div
               key={alert.id}
               className={`flex gap-3 items-start rounded-xl border-l-2 px-3 py-2.5 ${meta.borderL} ${meta.bg}`}
             >
-              <span className="text-base leading-none mt-0.5 flex-shrink-0">{icon}</span>
+              <span
+                className={`text-[10px] font-bold rounded px-1 py-0.5 flex-shrink-0 mt-0.5 bg-slate-800/60 text-slate-400 tabular-nums leading-none`}
+              >
+                {tag}
+              </span>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className={`text-xs font-bold rounded-md px-1.5 py-0.5 border ${meta.badge}`}>

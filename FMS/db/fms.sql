@@ -12,7 +12,7 @@
 --   simulation_sessions (시뮬레이션 세션)
 --     └─ orders / order_lines          ← WMS 주문
 --     └─ missions / mission_nodes      ← 로봇 미션
---     └─ cart_status_log               ← 로봇 상태 이력
+--     └─ cart_status_log               ← 카트 이벤트 로그 (상태전환/에러/완료 시점만)
 --
 --   category (A~G, 7개 구역)
 --     └─ items (256종)
@@ -204,6 +204,8 @@ CREATE TABLE carts (
             'CART_STATE_ERROR'
         )),
     battery_level      FLOAT        NOT NULL DEFAULT 100.0,
+    home_zone_id       INT          REFERENCES map_zones(zone_id),
+    -- 카트-충전구역 1:1 매핑 (충전 복귀 시 목적지)
     current_mission_id VARCHAR(100),
     created_at         TIMESTAMP    NOT NULL DEFAULT NOW(),
     updated_at         TIMESTAMP    NOT NULL DEFAULT NOW()
@@ -397,17 +399,30 @@ CREATE INDEX idx_mission_nodes_mission_id ON mission_nodes (mission_id);
 
 
 -- =============================================================
--- 8. cart_status_log — 카트 상태 이력 (이벤트 소싱 / 경로 재현)
---    session_id로 세션별 이력 분리.
---    좌표계: ROS2 (x/y)
+-- 8. cart_status_log — 카트 이벤트 로그
+--    10Hz 전체 위치를 저장하지 않음.
+--    의미 있는 이벤트 시점에만 INSERT:
+--      - 상태 전환 (IDLE→MOVING, MOVING→ERROR 등)
+--      - 노드 도착 / 완료 (arrived_at, processed_at 은 mission_nodes 에 기록)
+--      - 에러 / 피킹 실패 / 경로 차단 발생
+--      - 미션 완료
+--    실시간 위치는 메모리(CartStateCache)에서만 관리.
+--    좌표(x/y)는 이벤트 발생 시점의 스냅샷으로만 기록.
 -- =============================================================
 CREATE TABLE cart_status_log (
     log_id              BIGSERIAL   PRIMARY KEY,
     session_id          INT         NOT NULL REFERENCES simulation_sessions(session_id),
     cart_id             INT         NOT NULL REFERENCES carts(cart_id),
-    x                   FLOAT       NOT NULL,  -- ROS2 x
-    y                   FLOAT       NOT NULL,  -- ROS2 y
-    yaw                 FLOAT       NOT NULL,
+    event_type          VARCHAR(30) NOT NULL
+        CHECK (event_type IN (
+            'STATE_CHANGE',     -- 카트 상태 전환
+            'NODE_ARRIVED',     -- 미션 노드 도착
+            'ACTION_RESULT',    -- 액션 결과 (PICKUP_FAILED, PATH_BLOCKED 등)
+            'MISSION_COMPLETE', -- 미션 완료
+            'MISSION_ABORT'     -- 미션 중단
+        )),
+    x                   FLOAT       NOT NULL,  -- ROS2 x (이벤트 시점 스냅샷)
+    y                   FLOAT       NOT NULL,  -- ROS2 y (이벤트 시점 스냅샷)
     state               VARCHAR(30) NOT NULL,
     battery_level       FLOAT       NOT NULL,
     current_mission_id  VARCHAR(100),
@@ -423,6 +438,51 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 
 
 -- =============================================================
+-- 9. pg_notify 트리거 — FMS 서버에 이벤트 알림
+--    Python 스크립트가 DB에 직접 INSERT/UPDATE하면
+--    FMS 서버의 PgListener가 즉시 수신하여 처리.
+-- =============================================================
+
+-- 9-A. 세션 시작 알림
+CREATE OR REPLACE FUNCTION notify_new_session() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_notify('new_session', NEW.session_id::text);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_new_session
+    AFTER INSERT ON simulation_sessions
+    FOR EACH ROW EXECUTE FUNCTION notify_new_session();
+
+-- 9-B. 주문 생성 알림
+CREATE OR REPLACE FUNCTION notify_new_order() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_notify('new_order', NEW.order_id::text);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_new_order
+    AFTER INSERT ON orders
+    FOR EACH ROW EXECUTE FUNCTION notify_new_order();
+
+-- 9-C. 세션 종료 알림 (status가 COMPLETED 또는 ABORTED로 변경될 때)
+CREATE OR REPLACE FUNCTION notify_end_session() RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.status = 'RUNNING' AND NEW.status IN ('COMPLETED', 'ABORTED') THEN
+        PERFORM pg_notify('end_session', NEW.session_id::text);
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_end_session
+    AFTER UPDATE ON simulation_sessions
+    FOR EACH ROW EXECUTE FUNCTION notify_end_session();
+
+
+-- =============================================================
 -- 계층 구조 요약
 -- =============================================================
 --
@@ -431,7 +491,7 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 --    │    └─ order_lines             ← 주문 라인 (item_id, quantity)
 --    ├─ missions                     ← 로봇 미션 (order_id FK로 주문 추적)
 --    │    └─ mission_nodes           ← 미션 노드 (target_x/y = ROS2 좌표)
---    └─ cart_status_log              ← 카트 상태 이력
+--    └─ cart_status_log              ← 카트 이벤트 로그 (상태전환/노드도착/에러/완료 시점만)
 --
 --  categories (7)
 --    └─ items (256)                  ← SKU, quantity_per_tote

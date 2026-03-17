@@ -1,3 +1,4 @@
+use sqlx::PgPool;
 use tokio::sync::broadcast;
 use crate::proto::fms_v1::CartStatus;
 
@@ -19,5 +20,18 @@ impl WebState {
 impl Default for WebState {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// axum 핸들러 공유 상태 — REST API + WebSocket 모두 사용
+#[derive(Clone)]
+pub struct AppState {
+    pub pool: PgPool,
+    pub web: WebState,
+}
+
+impl AppState {
+    pub fn new(pool: PgPool, web: WebState) -> Self {
+        Self { pool, web }
     }
 }

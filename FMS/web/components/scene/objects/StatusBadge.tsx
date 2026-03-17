@@ -45,7 +45,7 @@ export function StatusBadge({
   const batteryColor = battery > 30 ? '#6EE7B7' : '#FCA5A5'
 
   return (
-    <Html position={position} center>
+    <Html position={position} center zIndexRange={[9, 0]}>
       <div
         style={{
           background:   'rgba(15,23,42,0.96)',
