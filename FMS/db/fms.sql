@@ -438,6 +438,18 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 
 
 -- =============================================================
+-- 8-B. 음성 인식 로그
+-- =============================================================
+CREATE TABLE IF NOT EXISTS voice_logs (
+    id          SERIAL PRIMARY KEY,
+    text        TEXT NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX idx_voice_logs_created_at ON voice_logs (created_at DESC);
+
+
+-- =============================================================
 -- 9. pg_notify 트리거 — FMS 서버에 이벤트 알림
 --    Python 스크립트가 DB에 직접 INSERT/UPDATE하면
 --    FMS 서버의 PgListener가 즉시 수신하여 처리.

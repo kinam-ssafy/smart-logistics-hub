@@ -1,0 +1,67 @@
+'use client'
+
+export interface VoiceLogItem {
+  id:         number
+  text:       string
+  created_at: string
+}
+
+function timeAgo(ts: string) {
+  const sec = Math.floor((Date.now() - new Date(ts).getTime()) / 1000)
+  if (sec < 60)   return `${sec}초 전`
+  if (sec < 3600) return `${Math.floor(sec / 60)}분 전`
+  return `${Math.floor(sec / 3600)}시간 전`
+}
+
+export function VoiceLogPanel({
+  logs,
+  maxRows = 10,
+  className,
+}: {
+  logs:       VoiceLogItem[]
+  maxRows?:   number
+  className?: string
+}) {
+  return (
+    <div
+      className={`bg-slate-900 border border-white/[0.06] rounded-2xl shadow-xl shadow-black/30 p-6 h-full flex flex-col gap-4${className ? ` ${className}` : ''}`}
+    >
+      {/* Header */}
+      <div className="flex items-center justify-between">
+        <p className="text-[11px] font-bold tracking-widest uppercase text-slate-500">음성 로그</p>
+        {logs.length > 0 && (
+          <span className="text-xs text-teal-400 bg-teal-950/60 border border-teal-700/50 rounded-md px-2 py-0.5 font-semibold">
+            {logs.length}건
+          </span>
+        )}
+      </div>
+
+      {/* Log list */}
+      <div className="flex flex-col gap-2 flex-1 overflow-y-auto pr-0.5">
+        {logs.length === 0 && (
+          <span className="text-xs text-slate-600 bg-slate-800/60 rounded-md px-2 py-0.5">음성 로그 없음</span>
+        )}
+        {logs.slice(0, maxRows).map((log) => (
+          <div
+            key={log.id}
+            className="flex gap-3 items-start rounded-xl border-l-2 border-l-teal-500 px-3 py-2.5 bg-teal-950/30"
+          >
+            <span className="text-[10px] font-bold rounded px-1 py-0.5 flex-shrink-0 mt-0.5 bg-slate-800/60 text-teal-400 tabular-nums leading-none">
+              STT
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-600 ml-auto flex-shrink-0">
+                  {timeAgo(log.created_at)}
+                </span>
+              </div>
+              <p className="text-xs mt-1 leading-snug text-teal-300 opacity-90">
+                {log.text}
+              </p>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
