@@ -3,4 +3,4 @@ pub mod routes;
 mod state;
 mod handlers;
 
-pub use state::WebState;
+pub use state::{AppState, WebState};

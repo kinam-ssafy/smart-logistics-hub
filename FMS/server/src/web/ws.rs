@@ -4,7 +4,7 @@ use axum::{
 };
 use serde::Serialize;
 
-use super::state::WebState;
+use super::state::AppState;
 
 /// WebSocket으로 내려보낼 CartStatus JSON 형식
 #[derive(Serialize)]
@@ -24,13 +24,13 @@ struct CartStatusMsg {
 /// GET /ws/carts — WebSocket upgrade 핸들러
 pub async fn ws_cart_handler(
     ws: WebSocketUpgrade,
-    State(web): State<WebState>,
+    State(state): State<AppState>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_cart_socket(socket, web))
+    ws.on_upgrade(move |socket| handle_cart_socket(socket, state))
 }
 
-async fn handle_cart_socket(mut socket: WebSocket, web: WebState) {
-    let mut rx = web.cart_tx.subscribe();
+async fn handle_cart_socket(mut socket: WebSocket, state: AppState) {
+    let mut rx = state.web.cart_tx.subscribe();
 
     while let Ok(status) = rx.recv().await {
         let msg = CartStatusMsg {

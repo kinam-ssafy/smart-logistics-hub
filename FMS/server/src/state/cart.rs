@@ -13,8 +13,11 @@ impl CartStateCache {
     }
 
     /// CartStatus를 받아 해당 카트의 캐시를 최신 상태로 덮어씀.
-    pub fn update(&mut self, status: &CartStatus) {
+    /// 이전 state 값을 반환 (첫 수신이면 None).
+    pub fn update(&mut self, status: &CartStatus) -> Option<i32> {
+        let prev = self.entries.get(&status.cart_id).map(|c| c.state);
         self.entries.insert(status.cart_id, CachedCartState::from(status));
+        prev
     }
 
     /// 캐시에 저장된 상태와 새 상태가 다른지 확인.
@@ -43,6 +46,18 @@ impl CartStateCache {
             Some(cached) => cached.last_action_result != new_result,
             None => new_result != 0,
         }
+    }
+
+    /// IDLE + 배터리 충분 + 미션 없는 카트 1대 반환 (미션 배정용).
+    pub fn find_dispatchable_cart(&self, min_battery: f32) -> Option<i32> {
+        use crate::proto::fms_v1::CartState;
+        self.entries.iter()
+            .find(|(_, c)| {
+                c.state == CartState::Idle as i32
+                    && c.battery_level >= min_battery
+                    && c.current_mission_id.is_empty()
+            })
+            .map(|(id, _)| *id)
     }
 
     /// IDLE 상태인 카트의 cart_id 목록 반환.

@@ -1,5 +1,5 @@
 use sqlx::PgPool;
-use super::{FmsState, EventType};
+use super::FmsState;
 
 /// 세션 시작 — simulation_sessions INSERT, session_id를 FmsState에 저장
 pub async fn start_session(pool: &PgPool, fms: &FmsState, name: &str) -> i32 {
@@ -16,7 +16,9 @@ pub async fn start_session(pool: &PgPool, fms: &FmsState, name: &str) -> i32 {
     session_id
 }
 
-/// 세션 종료 — 이벤트 버퍼를 cart_status_log에 bulk INSERT, 세션 상태 COMPLETED
+/// 세션 종료 — 이벤트 버퍼를 cart_status_log에 bulk INSERT
+/// 세션 상태 변경(COMPLETED/ABORTED)은 Python 스크립트가 DB에서 직접 처리.
+/// FMS 서버는 pg_notify('end_session')을 받아 이 함수를 호출하여 이벤트만 flush.
 pub async fn finish_session(pool: &PgPool, fms: &FmsState) {
     let session_id = fms.session_id.load(std::sync::atomic::Ordering::Relaxed);
     if session_id == 0 {
@@ -35,7 +37,7 @@ pub async fn finish_session(pool: &PgPool, fms: &FmsState) {
               current_mission_id, last_node_id, last_action_result, recorded_at) VALUES "
         );
 
-        for (i, event) in chunk.iter().enumerate() {
+        for (i, _event) in chunk.iter().enumerate() {
             if i > 0 { query.push_str(", "); }
             let offset = i * 10;
             query.push_str(&format!(
@@ -63,15 +65,6 @@ pub async fn finish_session(pool: &PgPool, fms: &FmsState) {
             eprintln!("이벤트 로그 bulk INSERT 실패: {}", e);
         }
     }
-
-    // 세션 상태 COMPLETED
-    sqlx::query(
-        "UPDATE simulation_sessions SET status = 'COMPLETED', finished_at = NOW() WHERE session_id = $1"
-    )
-    .bind(session_id)
-    .execute(pool)
-    .await
-    .ok();
 
     fms.session_id.store(0, std::sync::atomic::Ordering::Relaxed);
     println!("세션 종료: session_id={}, 이벤트 {}건 저장", session_id, event_count);

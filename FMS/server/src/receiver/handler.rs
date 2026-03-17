@@ -3,7 +3,7 @@ use tokio::sync::mpsc;
 use tokio_stream::StreamExt;
 use sqlx::PgPool;
 
-use crate::proto::fms_v1::{CartStatus, MissionCommand};
+use crate::proto::fms_v1::{CartState, CartStatus, MissionCommand};
 use crate::sender::CommandRouter;
 use crate::state::FmsState;
 use crate::web::WebState;
@@ -40,10 +40,24 @@ impl CartStatusHandler {
                 let _ = tx.send(Ok(cmd)).await;
             }
 
-            // 2. 캐시 업데이트 (이벤트 처리 완료 후)
-            fms.carts.write().await.update(&status);
+            // 2. 캐시 업데이트 — 단일 write lock으로 이전 상태도 함께 반환
+            let prev_state = fms.carts.write().await.update(&status);
 
-            // 3. WebSocket 클라이언트에 브로드캐스트 (수신자 없으면 무시)
+            // 3. IDLE 전환 감지 → 대기 주문 디스패치 시도
+            if status.state == CartState::Idle as i32
+                && prev_state.map_or(true, |s| s != CartState::Idle as i32)
+            {
+                if let Some(ref r) = router {
+                    let pool2 = pool.clone();
+                    let fms2 = fms.clone();
+                    let r2 = r.clone();
+                    tokio::spawn(async move {
+                        crate::scheduler::try_dispatch(&pool2, &fms2, &r2, None).await;
+                    });
+                }
+            }
+
+            // 4. WebSocket 클라이언트에 브로드캐스트 (수신자 없으면 무시)
             let _ = web.cart_tx.send(status.clone());
         }
 

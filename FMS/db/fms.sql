@@ -438,6 +438,51 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 
 
 -- =============================================================
+-- 9. pg_notify 트리거 — FMS 서버에 이벤트 알림
+--    Python 스크립트가 DB에 직접 INSERT/UPDATE하면
+--    FMS 서버의 PgListener가 즉시 수신하여 처리.
+-- =============================================================
+
+-- 9-A. 세션 시작 알림
+CREATE OR REPLACE FUNCTION notify_new_session() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_notify('new_session', NEW.session_id::text);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_new_session
+    AFTER INSERT ON simulation_sessions
+    FOR EACH ROW EXECUTE FUNCTION notify_new_session();
+
+-- 9-B. 주문 생성 알림
+CREATE OR REPLACE FUNCTION notify_new_order() RETURNS TRIGGER AS $$
+BEGIN
+    PERFORM pg_notify('new_order', NEW.order_id::text);
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_new_order
+    AFTER INSERT ON orders
+    FOR EACH ROW EXECUTE FUNCTION notify_new_order();
+
+-- 9-C. 세션 종료 알림 (status가 COMPLETED 또는 ABORTED로 변경될 때)
+CREATE OR REPLACE FUNCTION notify_end_session() RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.status = 'RUNNING' AND NEW.status IN ('COMPLETED', 'ABORTED') THEN
+        PERFORM pg_notify('end_session', NEW.session_id::text);
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER trg_end_session
+    AFTER UPDATE ON simulation_sessions
+    FOR EACH ROW EXECUTE FUNCTION notify_end_session();
+
+
+-- =============================================================
 -- 계층 구조 요약
 -- =============================================================
 --
