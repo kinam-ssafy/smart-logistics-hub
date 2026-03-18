@@ -1,10 +1,25 @@
 services:
+  nginx:
+    build:
+      context: ./nginx
+    container_name: fms-nginx
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /etc/letsencrypt:/etc/letsencrypt:ro
+      - certbot-webroot:/var/www/certbot:ro
+    depends_on:
+      - web
+      - server
+
   db:
     build:
       context: ./db
     container_name: fms-db
-    ports:
-      - "5432:5432"
+    # DB는 외부 노출 없이 Docker 내부 네트워크에서만 접근
+    expose:
+      - "5432"
     environment:
       POSTGRES_DB: fms
       POSTGRES_USER: fms
@@ -22,11 +37,12 @@ services:
       context: ./server
     container_name: fms-server
     ports:
-      - "8001:8001"
-      - "8080:8080"
+      - "8001:8001"   # gRPC — 로봇 직접 통신용 (외부 노출 유지)
+    expose:
+      - "8080"        # REST/WS — Nginx 경유 (내부만)
     environment:
       DATABASE_URL: postgres://fms:***REDACTED***@db:5432/fms
-      CORS_ORIGIN: http://localhost:3000
+      CORS_ORIGIN: https://j14a604.p.ssafy.io
     depends_on:
       db:
         condition: service_healthy
@@ -35,13 +51,15 @@ services:
     build:
       context: ./web
       args:
-        NEXT_PUBLIC_FMS_WS_URL: ws://localhost:8080/ws/carts
-        NEXT_PUBLIC_FMS_API_URL: http://localhost:8080
+        NEXT_PUBLIC_FMS_WS_URL: wss://j14a604.p.ssafy.io/ws/carts
+        NEXT_PUBLIC_FMS_API_URL: https://j14a604.p.ssafy.io
     container_name: fms-web
-    ports:
-      - "3000:3000"
+    # 외부 노출 없이 Nginx 경유
+    expose:
+      - "3000"
     depends_on:
       - server
 
 volumes:
   fms-pgdata:
+  certbot-webroot:
