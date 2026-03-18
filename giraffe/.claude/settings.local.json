@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir -p //wsl.localhost/Ubuntu-22.04/home/ssafy/S14P21A604/giraffe/msg)",
+      "Bash(mkdir -p //wsl.localhost/Ubuntu-22.04/home/ssafy/S14P21A604/giraffe/giraffe_robot/generated)",
+      "Bash(mkdir -p //wsl.localhost/Ubuntu-22.04/home/ssafy/S14P21A604/giraffe/launch)",
+      "Bash(mkdir -p //wsl.localhost/Ubuntu-22.04/home/ssafy/S14P21A604/giraffe/config)",
+      "Bash(mkdir -p //wsl.localhost/Ubuntu-22.04/home/ssafy/S14P21A604/giraffe/scripts)",
+      "Bash(cd:*)",
+      "Bash(wsl:*)"
+    ]
+  }
+}
