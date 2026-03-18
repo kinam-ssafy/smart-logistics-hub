@@ -20,6 +20,7 @@ import { MissionFeed,  type MissionEventItem } from '@/components/dashboard/Miss
 import { MissionsCard, type MissionsData }    from '@/components/dashboard/MissionsCard'
 import { OrdersCard,   type OrdersData }      from '@/components/dashboard/OrdersCard'
 import { AlertPanel,   type AlertItem }       from '@/components/dashboard/AlertPanel'
+import { VoiceLogPanel, type VoiceLogItem }   from '@/components/dashboard/VoiceLogPanel'
 import { SessionList,  type SessionRow }      from '@/components/dashboard/SessionList'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -478,6 +479,13 @@ const PANEL_ALERTS: AlertItem[] = [
   { id:'a6', severity:'INFO',     alert_type:'CART_ERROR',            cart_id:28, message:'카트 28: 센서 오류 감지 — 점검 필요',                timestamp: minsAgo(11)  },
 ]
 
+const PANEL_VOICE_LOGS: VoiceLogItem[] = [
+  { id: 1, text: '3번 로봇 배터리 확인해줘',            created_at: secsAgo(12)  },
+  { id: 2, text: 'A구역 선반 재고 부족 알림',            created_at: secsAgo(45)  },
+  { id: 3, text: '긴급 정지 해제',                       created_at: minsAgo(2)   },
+  { id: 4, text: '28번 카트 상태 보고',                  created_at: minsAgo(5)   },
+]
+
 const PANEL_SESSIONS: SessionRow[] = [
   { session_id: 1, name: '로봇 28대, 초당 주문 10개', params: { robot_count: 28, order_rate_per_sec: 10, duration_min: 30 }, status: 'RUNNING',   started_at: minsAgo(15) },
   {
@@ -540,6 +548,21 @@ function CloseIcon() {
   )
 }
 
+function MicIcon({ hasLogs }: { hasLogs: boolean }) {
+  return (
+    <span className="relative inline-flex">
+      <svg width="18" height="18" viewBox="0 0 18 18" fill="none">
+        <rect x="7" y="2" width="4" height="9" rx="2" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M4.5 9a4.5 4.5 0 0 0 9 0" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+        <path d="M9 14.5v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      </svg>
+      {hasLogs && (
+        <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-teal-500 border border-slate-900" />
+      )}
+    </span>
+  )
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 사이드 드로어
 // ─────────────────────────────────────────────────────────────────────────────
@@ -594,6 +617,7 @@ export default function FMSDashboard() {
   const [leftOpen,    setLeftOpen]    = useState(false)
   const [rightOpen,   setRightOpen]   = useState(false)
   const [alertOpen,   setAlertOpen]   = useState(false)
+  const [voiceOpen,   setVoiceOpen]   = useState(false)
   const [simEnabled,  setSimEnabled]  = useState(false)
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
 
@@ -688,11 +712,36 @@ export default function FMSDashboard() {
           ))}
         </div>
 
-        {/* 우측: 알림 + 우측 햄버거 */}
+        {/* 우측: 음성로그 + 알림 + 우측 햄버거 */}
         <div className="flex items-center gap-2">
+          {/* 음성 로그 */}
           <div className="relative">
             <button
-              onClick={() => { setAlertOpen(!alertOpen); setLeftOpen(false); setRightOpen(false) }}
+              onClick={() => { setVoiceOpen(!voiceOpen); setAlertOpen(false); setLeftOpen(false); setRightOpen(false) }}
+              className={`p-2 rounded-lg transition-colors ${voiceOpen ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
+              title="음성 로그"
+            >
+              <MicIcon hasLogs={PANEL_VOICE_LOGS.length > 0} />
+            </button>
+
+            {voiceOpen && (
+              <div
+                className="absolute top-full right-0 mt-2 w-96 z-40
+                           bg-slate-900/98 backdrop-blur-md border border-white/[0.08]
+                           rounded-2xl shadow-2xl shadow-black/60 overflow-hidden"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <div className="p-4">
+                  <VoiceLogPanel logs={PANEL_VOICE_LOGS} maxRows={8} />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* 알림 */}
+          <div className="relative">
+            <button
+              onClick={() => { setAlertOpen(!alertOpen); setVoiceOpen(false); setLeftOpen(false); setRightOpen(false) }}
               className={`p-2 rounded-lg transition-colors ${alertOpen ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
               title="알림"
             >
@@ -728,7 +777,6 @@ export default function FMSDashboard() {
       <Drawer open={leftOpen} side="left" width={520} title="세션 기록" onClose={() => setLeftOpen(false)}>
         <SessionList
           sessions={PANEL_SESSIONS}
-          onViewResult={(id) => console.log('view result', id)}
           className="flex-1"
         />
       </Drawer>
