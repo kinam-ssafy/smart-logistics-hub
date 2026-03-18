@@ -1,3 +1,4 @@
+pub mod auth;
 pub mod db;
 pub mod proto;
 pub mod scheduler;

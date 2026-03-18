@@ -27,6 +27,11 @@ impl FleetManagement for FmsService {
         &self,
         request: Request<Streaming<CartStatus>>,
     ) -> Result<Response<Self::ControlStreamStream>, Status> {
+        let peer = request.remote_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|| "unknown".to_string());
+        eprintln!("[gRPC][CONN] ControlStream 연결됨 | peer={peer}");
+
         let in_stream = request.into_inner();
         let (tx, rx) = mpsc::channel(32);
 
