@@ -1,5 +1,7 @@
 'use client'
 
+import { useState, useCallback } from 'react'
+
 export interface VoiceLogItem {
   id:         number
   text:       string
@@ -17,11 +19,36 @@ export function VoiceLogPanel({
   logs,
   maxRows = 10,
   className,
+  onTTS,
 }: {
   logs:       VoiceLogItem[]
   maxRows?:   number
   className?: string
+  /** TTS 전송 콜백 — 외부 API 연결 시 사용 */
+  onTTS?:     (text: string) => Promise<void>
 }) {
+  const [ttsText, setTtsText] = useState('')
+  const [sending, setSending] = useState(false)
+
+  const handleSend = useCallback(async () => {
+    const trimmed = ttsText.trim()
+    if (!trimmed || sending) return
+    setSending(true)
+    try {
+      if (onTTS) {
+        await onTTS(trimmed)
+      } else {
+        // TODO: 외부 TTS API 연결
+        console.log('[TTS] 전송 예정:', trimmed)
+      }
+      setTtsText('')
+    } catch (e) {
+      console.error('TTS 전송 실패:', e)
+    } finally {
+      setSending(false)
+    }
+  }, [ttsText, sending, onTTS])
+
   return (
     <div
       className={`bg-slate-900 border border-white/[0.06] rounded-2xl shadow-xl shadow-black/30 p-6 h-full flex flex-col gap-4${className ? ` ${className}` : ''}`}
@@ -61,6 +88,28 @@ export function VoiceLogPanel({
             </div>
           </div>
         ))}
+      </div>
+
+      {/* TTS input */}
+      <div className="pt-3 border-t border-white/[0.06]">
+        <p className="text-[10px] font-bold tracking-widest uppercase text-slate-500 mb-2">TTS 전송</p>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            value={ttsText}
+            onChange={(e) => setTtsText(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') handleSend() }}
+            placeholder="음성으로 전달할 텍스트 입력..."
+            className="flex-1 bg-slate-800/80 border border-white/[0.08] rounded-lg px-3 py-2 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-violet-500/50 focus:ring-1 focus:ring-violet-500/30"
+          />
+          <button
+            onClick={handleSend}
+            disabled={!ttsText.trim() || sending}
+            className="px-3 py-2 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-500 text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex-shrink-0"
+          >
+            {sending ? '...' : '전송'}
+          </button>
+        </div>
       </div>
     </div>
   )

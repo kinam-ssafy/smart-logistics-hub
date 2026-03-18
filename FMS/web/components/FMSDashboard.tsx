@@ -777,7 +777,6 @@ export default function FMSDashboard() {
       <Drawer open={leftOpen} side="left" width={520} title="세션 기록" onClose={() => setLeftOpen(false)}>
         <SessionList
           sessions={PANEL_SESSIONS}
-          onViewResult={(id) => console.log('view result', id)}
           className="flex-1"
         />
       </Drawer>
