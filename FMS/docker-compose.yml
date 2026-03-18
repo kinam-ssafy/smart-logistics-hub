@@ -40,6 +40,8 @@ services:
       - "8001:8001"   # gRPC — 로봇 직접 통신용 (외부 노출 유지)
     expose:
       - "8080"        # REST/WS — Nginx 경유 (내부만)
+    env_file:
+      - ./server/.env
     environment:
       DATABASE_URL: postgres://fms:***REDACTED***@db:5432/fms
       CORS_ORIGIN: https://j14a604.p.ssafy.io
