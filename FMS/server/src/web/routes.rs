@@ -1,4 +1,4 @@
-use axum::{routing::get, Router, Json};
+use axum::{routing::{get, post}, Router, Json};
 use axum::extract::State;
 use axum::http::{self, HeaderValue};
 use serde_json::{json, Value};
@@ -8,6 +8,7 @@ use super::state::AppState;
 use super::ws::ws_cart_handler;
 use super::handlers::sessions::{list_sessions, get_session_result, compare_sessions};
 use super::handlers::dashboard::{get_orders, get_missions, get_carts, get_inventory};
+use super::handlers::voice::{post_voice, get_voice_logs};
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
@@ -52,6 +53,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/dashboard/missions", get(get_missions))
         .route("/api/dashboard/carts", get(get_carts))
         .route("/api/dashboard/inventory", get(get_inventory))
+        // 음성 로그 API
+        .route("/api/voice", post(post_voice))
+        .route("/api/voice/logs", get(get_voice_logs))
         .layer(cors_layer())
         .with_state(state)
 }
