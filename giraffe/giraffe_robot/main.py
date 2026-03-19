@@ -8,6 +8,8 @@ from giraffe_robot.fms.command.handler import CommandHandler
 from giraffe_robot.fms.grpc.config import GrpcConfig
 from giraffe_robot.fms.grpc.connection import GrpcConnection
 from giraffe_robot.fms.grpc.builder import build_cart_status
+from giraffe_robot.ros.subscriber import OdomSubscriber
+from giraffe_robot.ros.navigator import Navigator
 
 
 class GiraffeRobot(Node):
@@ -23,6 +25,10 @@ class GiraffeRobot(Node):
 
         self._handler = CommandHandler(self._state, self._mission_state, self.get_logger())
         self._grpc    = GrpcConnection(GrpcConfig.from_env(), self._handler.on_command, self.get_logger())
+
+        # ROS2 구독/Nav2 연동
+        self._odom_sub  = OdomSubscriber(self, self._state)
+        self._navigator = Navigator(self, self._state, self._mission_state, self._handler.reporter)
 
         self.create_timer(0.1, self._send_status)
         self.create_timer(3.0, self._log_state)   # 3초마다 상태 요약 출력
