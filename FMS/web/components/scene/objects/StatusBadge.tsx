@@ -29,6 +29,7 @@ interface StatusBadgeProps {
   currentMissionId?:   string | null
   lastActionResult?:   string | null
   lastProcessedNodeId?: string | null
+  onClose?:            () => void
 }
 
 export function StatusBadge({
@@ -39,6 +40,7 @@ export function StatusBadge({
   currentMissionId,
   lastActionResult,
   lastProcessedNodeId,
+  onClose,
 }: StatusBadgeProps) {
   const info        = STATE_INFO[state]
   const resultInfo  = lastActionResult ? (RESULT_INFO[lastActionResult] ?? { label: lastActionResult, color: '#94A3B8' }) : null
@@ -47,6 +49,7 @@ export function StatusBadge({
   return (
     <Html position={position} center zIndexRange={[9, 0]}>
       <div
+        onClick={(e) => { e.stopPropagation(); onClose?.() }}
         style={{
           background:   'rgba(15,23,42,0.96)',
           border:       `1px solid ${info.color}`,
@@ -56,7 +59,8 @@ export function StatusBadge({
           flexDirection:'column',
           gap:          '4px',
           whiteSpace:   'nowrap',
-          pointerEvents:'none',
+          pointerEvents: onClose ? 'auto' : 'none',
+          cursor:       onClose ? 'pointer' : 'default',
           userSelect:   'none',
           boxShadow:    `0 0 10px ${info.color}33`,
           minWidth:     0,

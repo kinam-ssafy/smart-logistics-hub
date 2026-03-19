@@ -20,7 +20,8 @@ import { MissionFeed,  type MissionEventItem } from '@/components/dashboard/Miss
 import { MissionsCard, type MissionsData }    from '@/components/dashboard/MissionsCard'
 import { OrdersCard,   type OrdersData }      from '@/components/dashboard/OrdersCard'
 import { AlertPanel,   type AlertItem }       from '@/components/dashboard/AlertPanel'
-import { VoiceLogPanel, type VoiceLogItem }   from '@/components/dashboard/VoiceLogPanel'
+import { VoiceLogPanel }                      from '@/components/dashboard/VoiceLogPanel'
+import { useVoiceLogs }                       from '@/hooks/useVoiceLogs'
 import { SessionList,  type SessionRow }      from '@/components/dashboard/SessionList'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -29,17 +30,140 @@ import { SessionList,  type SessionRow }      from '@/components/dashboard/Sessi
 // ─────────────────────────────────────────────────────────────────────────────
 const W = 160, D = 84
 
-function FactoryBorder() {
-  const Y = 0.012, T = 0.18
+// ─────────────────────────────────────────────────────────────────────────────
+// zone_metadata.json 좌표 → 디스플레이 좌표 변환 오프셋
+// Unity 좌표 + (63.0, 108.471) = 디스플레이 좌표
+// ─────────────────────────────────────────────────────────────────────────────
+const ZONE_OFFSET_X = 63.0
+const ZONE_OFFSET_Z = 108.471
+
+// 좌우 반전: display_x = -(unity_x + OFFSET_X)
+// 오류 구역 (ErrorZone × 4)
+const ERROR_ZONES = [
+  { cx: -(-23.6006  + ZONE_OFFSET_X), cz: -129.1342 + ZONE_OFFSET_Z, w: 6, d: 6, name: 'ErrorZone_1' },
+  { cx: -(-101.6006 + ZONE_OFFSET_X), cz: -129.1342 + ZONE_OFFSET_Z, w: 6, d: 6, name: 'ErrorZone_2' },
+  { cx: -(-23.6006  + ZONE_OFFSET_X), cz:  -91.6342 + ZONE_OFFSET_Z, w: 6, d: 6, name: 'ErrorZone_3' },
+  { cx: -(-101.3506 + ZONE_OFFSET_X), cz:  -91.6342 + ZONE_OFFSET_Z, w: 6, d: 6, name: 'ErrorZone_4' },
+] as const
+
+// 충전 구역 (ChargingZone × 50 → 전체 영역 하나로 통합 표시)
+// Unity X: -145.0106 ~ -105.0106, Z: -54.75 ~ -30.75
+const CHARGING_AREA = {
+  cx: -((-145.0106 + -105.0106) / 2 + ZONE_OFFSET_X),  // 62.0106 (좌우 반전)
+  cz: (-54.75 + -30.75) / 2 + ZONE_OFFSET_Z,            // 65.721
+  w: 40,
+  d: 24,
+}
+
+// 피킹 스테이션 (PickStation × 14)
+// 좌우 반전 적용, rotation_y=270인 경우 width=size_z, depth=size_x
+const PICK_STATIONS = [
+  { cx: -(-10.2493  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_A_1' },
+  { cx: -(  9.7507  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_A_2' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz: -150.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_A_3' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz: -136.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_A_4' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz:  -94.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_C_1' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz:  -80.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_C_2' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz: -108.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_D_1' },
+  { cx: -( 28.2049  + ZONE_OFFSET_X), cz: -122.0893 + ZONE_OFFSET_Z, w:  6, d: 14, name: 'PickStation_D_2' },
+  { cx: -(-30.2493  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_A_5' },
+  { cx: -(-50.2493  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_B_1' },
+  { cx: -(-70.2493  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_B_2' },
+  { cx: -(-90.2493  + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_G_1' },
+  { cx: -(-110.2493 + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_E_1' },
+  { cx: -(-130.2493 + ZONE_OFFSET_X), cz: -155.8449 + ZONE_OFFSET_Z, w: 14, d:  6, name: 'PickStation_F_1' },
+] as const
+
+// 반출 구역 (ExportZone × 1)
+const EXPORT_ZONE = {
+  cx: -(-157.4891 + ZONE_OFFSET_X),  // 94.4891 (좌우 반전)
+  cz: -148.4887 + ZONE_OFFSET_Z,     // -40.0177
+  w: 20,
+  d: 24,
+}
+
+// 구역 렌더링 컴포넌트
+function WarehouseZones() {
   return (
     <>
+      {/* 충전 구역 (50개 통합) */}
+      <FloorZone
+        type="charging"
+        width={CHARGING_AREA.w} depth={CHARGING_AREA.d}
+        position={[CHARGING_AREA.cx, 0, CHARGING_AREA.cz]}
+        showLabel
+        labelOverride="충전 구역 (50슬롯)"
+      />
+
+      {/* 오류 구역 (4개) */}
+      {ERROR_ZONES.map((z, i) => (
+        <FloorZone
+          key={z.name}
+          type="error"
+          width={z.w} depth={z.d}
+          position={[z.cx, 0, z.cz]}
+          showLabel={i === 0}
+          labelOverride="오류 처리 구역"
+        />
+      ))}
+
+      {/* 피킹 스테이션 (14개) — 남쪽 첫번째/동쪽 첫번째만 레이블 표시 */}
+      {PICK_STATIONS.map((z, i) => (
+        <FloorZone
+          key={z.name}
+          type="pickstation"
+          width={z.w} depth={z.d}
+          position={[z.cx, 0, z.cz]}
+          showLabel={i === 0 || i === 2}
+          labelOverride={i === 0 ? '피킹 스테이션 (남)' : '피킹 스테이션 (동)'}
+        />
+      ))}
+
+      {/* 반출/출하 구역 */}
+      <FloorZone
+        type="export"
+        width={EXPORT_ZONE.w} depth={EXPORT_ZONE.d}
+        position={[EXPORT_ZONE.cx, 0, EXPORT_ZONE.cz]}
+        showLabel
+        labelOverride="반출/출하 구역"
+      />
+    </>
+  )
+}
+
+// 외부 경계 상수 — 모든 구역(피킹·충전·반출·오류)을 포함
+const OB = { W: 230, N: -65, S: 90, L: -115, R: 115 } // OB.cz = (N+S)/2 = 12.5, depth = 155
+
+function FactoryBorder() {
+  const Y = 0.012, T = 0.18
+  const { W: OW, N, S, L, R } = OB
+  const depth = S - N        // 155
+  const cz    = (N + S) / 2  // 12.5
+
+  type V3 = [number, number, number]
+  return (
+    <>
+      {/* 내부 공장 건물 경계 (가는 선) */}
       {([
-        { pos: [    0, Y, -D/2] as [number,number,number], size: [W+T, 0.04, T] as [number,number,number] },
-        { pos: [    0, Y,  D/2] as [number,number,number], size: [W+T, 0.04, T] as [number,number,number] },
-        { pos: [-W/2, Y,    0] as [number,number,number], size: [T, 0.04, D+T] as [number,number,number] },
-        { pos: [ W/2, Y,    0] as [number,number,number], size: [T, 0.04, D+T] as [number,number,number] },
+        { pos: [    0, Y, -D/2] as V3, size: [W+T, 0.02, T*0.6] as V3 },
+        { pos: [    0, Y,  D/2] as V3, size: [W+T, 0.02, T*0.6] as V3 },
+        { pos: [-W/2, Y,     0] as V3, size: [T*0.6, 0.02, D+T] as V3 },
+        { pos: [ W/2, Y,     0] as V3, size: [T*0.6, 0.02, D+T] as V3 },
       ]).map(({ pos, size }, i) => (
-        <mesh key={i} position={pos}>
+        <mesh key={`inner-${i}`} position={pos}>
+          <boxGeometry args={size} />
+          <meshBasicMaterial color="#475569" />
+        </mesh>
+      ))}
+
+      {/* 외부 전체 구역 경계 (굵은 선) */}
+      {([
+        { pos: [     0, Y,  N ] as V3, size: [OW+T, 0.04, T] as V3 },
+        { pos: [     0, Y,  S ] as V3, size: [OW+T, 0.04, T] as V3 },
+        { pos: [     L, Y, cz ] as V3, size: [T, 0.04, depth+T] as V3 },
+        { pos: [     R, Y, cz ] as V3, size: [T, 0.04, depth+T] as V3 },
+      ]).map(({ pos, size }, i) => (
+        <mesh key={`outer-${i}`} position={pos}>
           <boxGeometry args={size} />
           <meshBasicMaterial color="#0F172A" />
         </mesh>
@@ -76,6 +200,7 @@ function DynamicRobot({ data, selected, onToggle }: {
           lastActionResult={data.lastActionResult}
           lastProcessedNodeId={data.lastProcessedNodeId}
           position={[0, 4.5, 0]}
+          onClose={onToggle}
         />
       )}
     </group>
@@ -343,12 +468,12 @@ const WAREHOUSE_SHELVES: Array<{ x: number; z: number; color: string }> = [
   { x:     -46, z:   -1.375, color: '#EC4899' },
 ]
 
-// ─── InstancedMesh 용 스펙 (컴포넌트 바깥에서 한 번만 계산) ───
-const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x, z }))
+// ─── InstancedMesh 용 스펙 (좌우 반전: x → -x) ───
+const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x: -x, z }))
 
 const TOTE_SPECS: ToteSpec[] = WAREHOUSE_SHELVES.flatMap(({ x, z, color }) =>
   [1, 2, 3, 4, 5].flatMap((floor) =>
-    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x, z, floor, slot, color })),
+    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x: -x, z, floor, slot, color })),
   ),
 )
 
@@ -366,18 +491,16 @@ function FactoryScene({ robots, selectedIds, onToggle }: {
         shadow-camera-top={50}    shadow-camera-bottom={-50}
       />
 
-      <Floor size={240} />
+      <Floor size={300} />
       <FactoryBorder />
 
-      {/* 뒷면 벽(북/서) */}
-      <Wall length={W}   axis="x" position={[0,    0, -D/2]} windows={16} />
-      <Wall length={D}   axis="z" position={[-W/2, 0,    0]} windows={8} />
+      {/* 상단 벽: 외부 경계 북쪽 라인 + 좌·우 상단 코너 벽 */}
+      <Wall length={OB.W}  axis="x" position={[      0, 0, OB.N          ]} windows={20} />
+      <Wall length={50}    axis="z" position={[OB.L,  0, OB.N + 25      ]} windows={4}  />
+      <Wall length={50}    axis="z" position={[OB.R,  0, OB.N + 25      ]} windows={4}  />
 
-      {/* 구역 (좌우 상단 코너) */}
-      <FloorZone type="outbound" width={20} depth={12} position={[-65, 0, -38]} showLabel />
-      <FloorZone type="inbound"  width={20} depth={12} position={[ 65, 0, -38]} showLabel />
-      <FloorZone type="charging" width={20} depth={12} position={[ 65, 0,  38]} showLabel />
-      <FloorZone type="restock"  width={20} depth={12} position={[-65, 0,  38]} showLabel />
+      {/* zone_metadata.json 기반 실제 구역 */}
+      <WarehouseZones />
 
       {/* 선반 + 토트 (InstancedMesh — draw calls: 선반 3 + 토트 색상수+1) */}
       <ShelvesInstanced specs={SHELF_SPECS} />
@@ -479,12 +602,6 @@ const PANEL_ALERTS: AlertItem[] = [
   { id:'a6', severity:'INFO',     alert_type:'CART_ERROR',            cart_id:28, message:'카트 28: 센서 오류 감지 — 점검 필요',                timestamp: minsAgo(11)  },
 ]
 
-const PANEL_VOICE_LOGS: VoiceLogItem[] = [
-  { id: 1, text: '3번 로봇 배터리 확인해줘',            created_at: secsAgo(12)  },
-  { id: 2, text: 'A구역 선반 재고 부족 알림',            created_at: secsAgo(45)  },
-  { id: 3, text: '긴급 정지 해제',                       created_at: minsAgo(2)   },
-  { id: 4, text: '28번 카트 상태 보고',                  created_at: minsAgo(5)   },
-]
 
 const PANEL_SESSIONS: SessionRow[] = [
   { session_id: 1, name: '로봇 28대, 초당 주문 10개', params: { robot_count: 28, order_rate_per_sec: 10, duration_min: 30 }, status: 'RUNNING',   started_at: minsAgo(15) },
@@ -624,6 +741,7 @@ export default function FMSDashboard() {
   const WS_URL = process.env.NEXT_PUBLIC_FMS_WS_URL
   const { robots: wsRobots, connected } = useRobotWebSocket(WS_URL)
   const { robots: simRobots }           = useDemoSimulation(simEnabled)
+  const voiceLogs                       = useVoiceLogs()
 
   // SIM 모드 시 시뮬레이션 데이터, 아닐 때 WebSocket(또는 기본) 데이터
   const robots = simEnabled ? simRobots : wsRobots
@@ -644,12 +762,12 @@ export default function FMSDashboard() {
       {/* ── 3D Canvas ── */}
       <Canvas
         orthographic shadows dpr={[1, 2]}
-        camera={{ position: [80, 100, 80], zoom: 10, near: 0.1, far: 5000 }}
+        camera={{ position: [80, 100, 80], zoom: 6, near: 0.1, far: 5000 }}
         style={{ position: 'absolute', inset: 0 }}
         onCreated={({ camera }) => {
           camera.lookAt(0, 0, 0)
           if (camera instanceof THREE.OrthographicCamera) {
-            camera.zoom = 10
+            camera.zoom = 6
             camera.updateProjectionMatrix()
           }
         }}
@@ -721,7 +839,7 @@ export default function FMSDashboard() {
               className={`p-2 rounded-lg transition-colors ${voiceOpen ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-white hover:bg-slate-800'}`}
               title="음성 로그"
             >
-              <MicIcon hasLogs={PANEL_VOICE_LOGS.length > 0} />
+              <MicIcon hasLogs={voiceLogs.length > 0} />
             </button>
 
             {voiceOpen && (
@@ -732,7 +850,18 @@ export default function FMSDashboard() {
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="p-4">
-                  <VoiceLogPanel logs={PANEL_VOICE_LOGS} maxRows={8} />
+                  <VoiceLogPanel
+                    logs={voiceLogs}
+                    maxRows={8}
+                    onTTS={async (text) => {
+                      const res = await fetch('/api/tts', {
+                        method:  'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body:    JSON.stringify({ text }),
+                      })
+                      if (!res.ok) throw new Error(`TTS 전송 실패: ${res.status}`)
+                    }}
+                  />
                 </div>
               </div>
             )}
