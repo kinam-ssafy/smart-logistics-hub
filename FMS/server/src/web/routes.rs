@@ -3,6 +3,9 @@ use axum::extract::State;
 use axum::http::{self, HeaderValue};
 use serde_json::{json, Value};
 use tower_http::cors::{CorsLayer, AllowOrigin};
+use axum::extract::Path;
+use serde::Deserialize;
+use crate::proto::fms_v1::{MissionCommand, CommandType, MissionNode, ActionType};
 
 use super::state::AppState;
 use super::ws::ws_cart_handler;
@@ -20,6 +23,41 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "db": db_ok,
         "grpc_port": 8001,
         "web_port": 8080
+    }))
+}
+
+#[derive(Deserialize)]
+pub struct TestMoveReq {
+    pub x: f32,
+    pub y: f32,
+}
+
+async fn test_command(
+    State(state): State<AppState>,
+    Path(cart_id): Path<i32>,
+    Json(body): Json<TestMoveReq>,
+) -> Json<Value> {
+    let node = MissionNode {
+        node_id: "test_node_01".to_string(),
+        target_x: body.x,
+        target_y: body.y,
+        action: ActionType::ActionNone as i32,
+        target_item: "".to_string(),
+        target_quantity: 0,
+        target_floor: 0,
+    };
+
+    let cmd = MissionCommand {
+        mission_id: "test_mission_999".to_string(),
+        nodes: vec![node],
+        cart_id,
+        command_type: CommandType::CmdMission as i32,
+    };
+    let success = state.router.send_to_cart(cart_id, cmd).await;
+    Json(json!({ 
+        "success": success, 
+        "cart_id": cart_id, 
+        "message": format!("Move command to ({}, {}) sent", body.x, body.y)
     }))
 }
 
@@ -56,6 +94,8 @@ pub fn build_router(state: AppState) -> Router {
         // 음성 로그 API
         .route("/api/voice", post(post_voice))
         .route("/api/voice/logs", get(get_voice_logs))
+        // 테스트용 gRPC 메시지 전송 API
+        .route("/api/test/command/{cart_id}", post(test_command))
         .layer(cors_layer())
         .with_state(state)
 }
