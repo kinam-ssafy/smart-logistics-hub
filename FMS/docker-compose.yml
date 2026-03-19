@@ -56,6 +56,8 @@ services:
         NEXT_PUBLIC_FMS_WS_URL: wss://j14a604.p.ssafy.io/ws/carts
         NEXT_PUBLIC_FMS_API_URL: https://j14a604.p.ssafy.io
     container_name: fms-web
+    env_file:
+      - ./web/.env
     # 외부 노출 없이 Nginx 경유
     expose:
       - "3000"
