@@ -11,9 +11,9 @@ Unity 디지털 트윈 환경에서 개별 로봇을 구동하는 ROS2 Python �
 Unity (ROS-TCP)
     └─ /robot_N/odom  ──→  ros/subscriber.py  ──→  state.py  ──→  fms/grpc/builder.py  ──→  FMS 서버
                                                                                          ←─  MissionCommand
-                                                                    fms/command/handler.py
+                                                                    fms/grpc/command/handler.py
                                                                         ├─ control.py   (ESTOP / RESUME)
-                                                                        └─ mission.py   (CMD_MISSION)
+                                                                        └─ mission.py   (CMD_MISSION → mission_state.py)
 ```
 
 ---
@@ -22,34 +22,31 @@ Unity (ROS-TCP)
 
 ```
 giraffe_robot/
-├── main.py            # ROS2 노드 진입점. 컴포넌트 조립 + spin.
-├── config.py          # ROS2 파라미터(cart_id, fms_address) 읽기 및 검증
-├── state.py           # 로봇 내부 상태 단일 데이터 소스 (위치·배터리·미션 진행)
-├── constants.py       # 전역 상수 (CartState, ActionType, ActionResult, CommandType)
+├── main.py              # ROS2 노드 진입점. 컴포넌트 조립 + spin.
+├── config.py            # ROS2 파라미터(cart_id) 읽기 및 검증
+├── constants.py         # 전역 상수 (CartState, ActionType, ActionResult, CommandType)
+├── state.py             # RobotState - 로봇 상태 전역 공유 (위치·배터리 등, FMS로 전송)
+├── mission_state.py     # MissionState - 미션 실행 상태 전역 공유 (FMS로부터 수신)
 │
-├── fms/               # FMS 서버 통신 전담. 팀원이 직접 건드릴 필요 없음.
-│   ├── grpc/
-│   │   ├── config.py      # FMS 주소·인증키 환경변수 로드, gRPC 메타데이터 구성
-│   │   ├── connection.py  # gRPC 채널 관리, 지수 백오프 재연결 루프
-│   │   ├── stream.py      # ControlStream 양방향 송수신, CartStatus 송신 큐
-│   │   └── builder.py     # RobotState → proto CartStatus 변환 (순수 함수)
-│   └── command/
-│       ├── handler.py     # FMS 수신 명령 라우팅 입구 (command_type 기준 분기)
-│       ├── control.py     # CMD_ESTOP / CMD_RESUME 처리
-│       ├── mission.py     # CMD_MISSION 처리 → mission_runner 위임 (TODO)
-│       └── reporter.py    # 로봇 내부 판단 결과를 state에 기록 (회피완료·작업실패 등)
+├── fms/                 # FMS 서버 통신 전담
+│   └── grpc/
+│       ├── config.py        # FMS 주소·인증키 환경변수 로드, gRPC 메타데이터 구성
+│       ├── connection.py    # gRPC 채널 관리, 지수 백오프 재연결 루프
+│       ├── stream.py        # ControlStream 양방향 송수신, CartStatus 송신 큐
+│       ├── builder.py       # RobotState → proto CartStatus 변환
+│       └── command/
+│           ├── handler.py   # FMS 수신 명령 라우팅 (command_type 기준 분기)
+│           ├── control.py   # CMD_ESTOP / CMD_RESUME → mission_state.estop 업데이트
+│           ├── mission.py   # CMD_MISSION → mission_state 업데이트
+│           └── reporter.py  # 실행 결과를 state에 기록 (회피완료·작업실패 등)
 │
-├── ros/               # Unity ↔ ROS2 브릿지. 팀원 작업 영역.
-│   ├── subscriber.py  # (TODO) /odom 등 구독 → state 업데이트
-│   └── publisher.py   # (TODO) /cmd_vel 발행 → Unity 로봇 이동
+├── ros/                 # Unity ↔ ROS2 브릿지 (팀원 작업 영역)
+│   ├── subscriber.py    # (TODO) /odom 등 구독 → state 업데이트
+│   └── publisher.py     # (TODO) /cmd_vel 발행 → Unity 로봇 이동
 │
-├── generated/         # proto 생성 파일 (git 미포함, 아래 스크립트로 생성)
-│   ├── fms_pb2.py
-│   └── fms_pb2_grpc.py
-│
-└── scripts/
-    ├── generate_proto.sh   # proto → Python 코드 생성
-    └── start_robots.sh     # 로봇 N대 병렬 기동
+└── generated/           # proto 생성 파일 (git 미포함, 아래 스크립트로 생성)
+    ├── fms_pb2.py
+    └── fms_pb2_grpc.py
 ```
 
 ---
@@ -92,8 +89,6 @@ bash scripts/start_robots.sh 10
 
 ## 로봇 네임스페이스 및 ID 매핑
 
-로봇 N대를 띄울 경우 각 프로세스는 고유한 namespace와 cart_id를 가진다.
-
 | 프로세스 | ROS2 namespace | cart_id (proto int32) | Unity 로봇 |
 |---------|---------------|----------------------|-----------|
 | 1번     | /robot_1      | 1                    | Robot_1   |
@@ -104,18 +99,34 @@ bash scripts/start_robots.sh 10
 
 ## 팀원 작업 가이드
 
-### 로봇 센서 데이터 연동 (`ros/subscriber.py`)
+### 전역 상태 구조
 
-Unity가 발행하는 ROS2 토픽을 구독해서 `state`에 업데이트하기만 하면
-FMS로의 전송은 자동으로 처리된다.
+| 파일 | 역할 | 방향 |
+|------|------|------|
+| `state.py` (RobotState) | 위치·배터리·카트상태 | 로봇 → FMS |
+| `mission_state.py` (MissionState) | 미션 노드·진행·ESTOP | FMS → 로봇 |
+
+### 센서 데이터 연동 (`ros/subscriber.py`)
 
 ```python
 from giraffe_robot.state import RobotState
 
-# 예시: /odom 구독 후 위치 업데이트
 state.x   = msg.pose.pose.position.x
 state.y   = msg.pose.pose.position.y
 state.yaw = quat_to_yaw(msg.pose.pose.orientation)
+```
+
+### 미션 노드 실행 (`ros/publisher.py`)
+
+```python
+from giraffe_robot.mission_state import MissionState
+from giraffe_robot.constants import ActionType
+
+node = mission_state.current_node()   # 현재 실행할 노드
+if node.action == ActionType.PICKUP:
+    # 이동 + 리프트 제어
+    ...
+mission_state.node_index += 1         # 다음 노드로
 ```
 
 ### 상태 변경 (`constants.py` 참고)
@@ -123,23 +134,18 @@ state.yaw = quat_to_yaw(msg.pose.pose.orientation)
 ```python
 from giraffe_robot.constants import CartState, ActionResult
 
-state.cart_state          = CartState.MOVING
-state.last_action_result  = ActionResult.SUCCESS
+state.cart_state         = CartState.MOVING
+state.last_action_result = ActionResult.SUCCESS
 ```
-
-### 미션 실행 (`fms/command/mission.py`)
-
-FMS로부터 `MissionCommand`를 수신하면 `mission.py`의 `handle()`이 호출된다.
-`cmd.nodes` 배열을 순서대로 실행하는 `mission_runner` 연결이 필요하다. (TODO)
 
 ---
 
 ## 환경변수
 
-| 변수           | 설명                        | 예시                              |
-|---------------|-----------------------------|---------------------------------|
-| FMS_ADDRESS   | FMS gRPC 서버 주소 (host:port) | `j14a604.p.ssafy.io:8001`       |
-| FMS_AUTH_KEY  | FMS 서버와 공유하는 인증 키      | `your-secret-key`               |
+| 변수 | 설명 | 예시 |
+|------|------|------|
+| FMS_ADDRESS  | FMS gRPC 서버 주소 (host:port) | `j14a604.p.ssafy.io:8001` |
+| FMS_AUTH_KEY | FMS 서버와 공유하는 인증 키 | `your-secret-key` |
 
 > `FMS_AUTH_KEY`는 gRPC 메타데이터 `x-auth-key` 헤더로 전송된다.
 > FMS 서버(Tonic)는 인터셉터에서 이 값을 검증한다.
