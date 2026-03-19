@@ -41,7 +41,13 @@
 #define PROMPT_OUTPUT_HTTP_PATH "/audio?seq=%u"
 #define PROMPT_OUTPUT_SEGMENTS 50U
 #define PROMPT_UPLOAD_HTTP_PATH "/audio"
+#if DT_NODE_EXISTS(DT_NODELABEL(prompt_record_led))
+#define PROMPT_RECORD_LED_NODE DT_NODELABEL(prompt_record_led)
+#elif DT_NODE_HAS_STATUS(DT_ALIAS(led1), okay)
+#define PROMPT_RECORD_LED_NODE DT_ALIAS(led1)
+#else
 #define PROMPT_RECORD_LED_NODE DT_ALIAS(led0)
+#endif
 
 enum {
   PROMPT_WAV_HEADER_SIZE = 44U,

@@ -16,4 +16,10 @@ config STOP_START_STREAMS_SW1
 	help
 	  Enable sw1 button handling to stop or restart the I2S streams.
 
+config PROMPT_AUTH_SECRET
+	string "HMAC secret used for prompt HTTP request signature"
+	default "changeme"
+	help
+	  Secret value used to generate X-Signature. Must match Raspberry Pi side.
+
 endmenu

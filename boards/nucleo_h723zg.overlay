@@ -28,6 +28,13 @@
 	};
 };
 
+&leds {
+	prompt_record_led: prompt-record-led {
+		gpios = <&gpioe 7 GPIO_ACTIVE_HIGH>;
+		label = "Prompt Record LED";
+	};
+};
+
 /* ---------- SAI1 TX (Speaker / MAX98357A) ---------- */
 
 &sai1_a {
