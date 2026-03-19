@@ -18,8 +18,11 @@ echo "로봇 $N 대 기동 시작 (cart_id: 1 ~ $N)"
 
 PIDS=()
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PACKAGE_DIR="$(dirname "$SCRIPT_DIR")"
+
 for i in $(seq 1 $N); do
-    ros2 run giraffe_robot robot \
+    cd "$PACKAGE_DIR" && python3 -m giraffe_robot.main \
         --ros-args \
         -r __ns:=/robot_$i \
         -p cart_id:=$i \
