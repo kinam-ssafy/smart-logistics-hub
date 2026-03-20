@@ -1,0 +1,25 @@
+mainmenu "smart_speaker"
+
+source "Kconfig.zephyr"
+
+menu "Smart Speaker Options"
+
+config TOGGLE_ECHO_EFFECT_SW0
+	bool "Toggle echo effect with sw0"
+	default y
+	help
+	  Enable sw0 button handling to toggle the echo effect.
+
+config STOP_START_STREAMS_SW1
+	bool "Stop/start audio streams with sw1"
+	default n
+	help
+	  Enable sw1 button handling to stop or restart the I2S streams.
+
+config PROMPT_AUTH_SECRET
+	string "HMAC secret used for prompt HTTP request signature"
+	default "changeme"
+	help
+	  Secret value used to generate X-Signature. Must match Raspberry Pi side.
+
+endmenu

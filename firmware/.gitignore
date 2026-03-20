@@ -1,4 +1,34 @@
-stm32h723_fw/.settings/language.settings.xml
-stm32h723_fw/Debug/
-.vscode
-build
+# build output
+build/
+build-*/
+cmake-build-*/
+
+# west build artifacts
+*.elf
+*.bin
+*.hex
+*.map
+
+# CMake
+CMakeFiles/
+CMakeCache.txt
+
+# Zephyr generated
+zephyr/
+*.config
+*.config.old
+
+# python
+__pycache__/
+*.pyc
+
+# editor
+.vscode/
+.idea/
+
+# logs
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
