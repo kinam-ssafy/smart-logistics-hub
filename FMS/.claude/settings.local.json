@@ -25,7 +25,8 @@
       "Bash(npx tsc:*)",
       "Bash(cd:*)",
       "Bash(find:*)",
-      "Bash(git add:*)"
+      "Bash(git add:*)",
+      "Bash(openssl rand:*)"
     ]
   }
 }
