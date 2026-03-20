@@ -40,6 +40,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         router.clone(),
     ));
 
+    // ── 1-1. 예약 테이블 cleanup (30초 주기) ──
+    {
+        let fms_c = fms.clone();
+        tokio::spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+            loop {
+                interval.tick().await;
+                let t_now = fms_c.now_t();
+                let mut table = fms_c.reservations.write().await;
+                let before = table.len();
+                table.cleanup(t_now);
+                let after = table.len();
+                if before != after {
+                    eprintln!("[cleanup] 예약 정리: {} → {} (삭제 {})", before, after, before - after);
+                }
+            }
+        });
+    }
+
     // ── 2. gRPC 서버 (0.0.0.0:8001) ──
     let grpc_addr = "0.0.0.0:8001".parse()?;
     let svc = FleetManagementServer::with_interceptor(
@@ -56,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .serve_with_shutdown(grpc_addr, shutdown_signal());
 
     // ── 3. axum 웹 서버 (0.0.0.0:8080) ──
-    let app_state = AppState::new(pool.clone(), web);
+    let app_state = AppState::new(pool.clone(), web, fms.clone());
     let app = build_router(app_state);
     let web_listener = TcpListener::bind("0.0.0.0:8080").await?;
 

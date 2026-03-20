@@ -48,14 +48,25 @@ impl CartStateCache {
         }
     }
 
-    /// IDLE + 배터리 충분 + 미션 없는 카트 1대 반환 (미션 배정용).
+    /// cart_id로 캐시된 상태 조회
+    pub fn get(&self, cart_id: i32) -> Option<&CachedCartState> {
+        self.entries.get(&cart_id)
+    }
+
+    /// IDLE + 배터리 충분 + 미션 없는 카트 중 배터리 최고인 1대 반환.
+    /// 동일 배터리면 cart_id가 작은 카트 우선.
     pub fn find_dispatchable_cart(&self, min_battery: f32) -> Option<i32> {
         use crate::proto::fms_v1::CartState;
         self.entries.iter()
-            .find(|(_, c)| {
+            .filter(|(_, c)| {
                 c.state == CartState::Idle as i32
                     && c.battery_level >= min_battery
                     && c.current_mission_id.is_empty()
+            })
+            .max_by(|(id_a, a), (id_b, b)| {
+                a.battery_level.partial_cmp(&b.battery_level)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+                    .then_with(|| id_b.cmp(id_a)) // 동일 배터리 → 작은 id 우선
             })
             .map(|(id, _)| *id)
     }
