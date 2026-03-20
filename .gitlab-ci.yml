@@ -1,0 +1,33 @@
+.fw_changes: &fw_changes
+  - firmware/smartspeaker-fw/**/*
+  - .gitlab-ci.yml
+  - firmware/ci/**/*
+
+.fw_include_rules: &fw_include_rules
+  - changes: *fw_changes
+
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      when: always
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+      when: always
+    - when: never
+
+include:
+  - local: 'firmware/ci/_common.yml'
+    rules: *fw_include_rules
+  - local: 'firmware/ci/10-validate.yml'
+    rules: *fw_include_rules
+  - local: 'firmware/ci/20-analyze.yml'
+    rules: *fw_include_rules
+  - local: 'firmware/ci/30-notify.yml'
+    rules: *fw_include_rules
+
+fw_noop_when_no_changes:
+  script:
+    - 'echo "No firmware CI targets changed. Skipping firmware pipeline jobs."'
+  rules:
+    - changes: *fw_changes
+      when: never
+    - when: always

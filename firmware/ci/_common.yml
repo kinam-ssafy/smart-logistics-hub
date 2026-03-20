@@ -1,0 +1,26 @@
+stages:
+  - validate
+  - analyze
+  - test
+  - notify
+
+variables:
+  FW_SRC: "firmware/smartspeaker-fw/src"
+  FW_CMAKE: "firmware/smartspeaker-fw/CMakeLists.txt"
+  FW_PRJ_CONF: "firmware/smartspeaker-fw/prj.conf"
+  FW_TLS_CONF: "firmware/smartspeaker-fw/overlay-tls.conf"
+  FW_TLS_OFFLOAD_CONF: "firmware/smartspeaker-fw/overlay-tls-offload.conf"
+  RUNNER_TAG: "wooshh-mac-mini"
+
+.fw_changed_files_c_h:
+  before_script:
+    - >
+      CHANGED_FILES=$(git diff --name-only origin/$CI_DEFAULT_BRANCH...HEAD --
+      $FW_SRC | grep -E '\.(c|h)$' || true)
+
+.fw_changed_files_review:
+  before_script:
+    - >
+      CHANGED_FILES=$(git diff --name-only origin/$CI_DEFAULT_BRANCH...HEAD --
+      $FW_SRC $FW_CMAKE $FW_PRJ_CONF $FW_TLS_CONF $FW_TLS_OFFLOAD_CONF |
+      grep -E '\.(c|h)$|(^|/)CMakeLists\.txt$|\.conf$' || true)
