@@ -76,9 +76,9 @@ const PICK_STATIONS = [
 
 // 반출 구역 (ExportZone × 1)
 const EXPORT_ZONE = {
-  cx: -(-157.4891 + ZONE_OFFSET_X),  // 94.4891 (좌우 반전)
+  cx: -(-152.2391 + ZONE_OFFSET_X),  // 89.2391 (좌우 반전)
   cz: -148.4887 + ZONE_OFFSET_Z,     // -40.0177
-  w: 20,
+  w: 10,
   d: 24,
 }
 
