@@ -22,6 +22,9 @@ RUN mkdir src && echo "fn main() {}" > src/main.rs \
     && cargo build --release \
     && rm -rf src
 
+# 맵 데이터 (include_str!로 바이너리에 임베드됨)
+COPY data ./data
+
 # 실제 소스 복사
 COPY src ./src
 

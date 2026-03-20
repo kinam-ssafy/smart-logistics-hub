@@ -2,16 +2,21 @@ mod cached_cart;
 mod cart;
 mod event_log;
 pub mod flush;
+pub mod map;
 mod mission;
 mod mission_ops;
 
 pub use cached_cart::CachedCartState;
 pub use cart::CartStateCache;
 pub use event_log::{CartEventLog, EventType, cart_state_to_str, action_result_to_str, action_type_to_str};
+pub use map::WarehouseMap;
 pub use mission::{ActiveMissionMap, ActiveMission, ActiveNode};
+
+use crate::planner::{WaypointGraph, ReservationTable};
 
 use std::sync::Arc;
 use std::sync::atomic::AtomicI32;
+use std::time::Instant;
 use tokio::sync::RwLock;
 
 /// FMS 핵심 공유 상태
@@ -22,6 +27,11 @@ pub struct FmsState {
     pub missions: Arc<RwLock<ActiveMissionMap>>,
     pub event_buffer: Arc<RwLock<Vec<CartEventLog>>>,
     pub session_id: Arc<AtomicI32>, // 0 = 세션 없음
+    pub map: Arc<WarehouseMap>,
+    pub graph: Arc<WaypointGraph>,
+    pub reservations: Arc<RwLock<ReservationTable>>,
+    /// 서버 시작 시각 — 타임스텝 기준점
+    pub started_at: Instant,
 }
 
 impl FmsState {
@@ -31,7 +41,16 @@ impl FmsState {
             missions: Arc::new(RwLock::new(ActiveMissionMap::new())),
             event_buffer: Arc::new(RwLock::new(Vec::new())),
             session_id: Arc::new(AtomicI32::new(0)),
+            map: Arc::new(WarehouseMap::load()),
+            graph: Arc::new(WaypointGraph::build()),
+            reservations: Arc::new(RwLock::new(ReservationTable::new())),
+            started_at: Instant::now(),
         }
+    }
+
+    /// 서버 시작 기준 현재 타임스텝 (초)
+    pub fn now_t(&self) -> u32 {
+        self.started_at.elapsed().as_secs() as u32
     }
 
     /// 이벤트 버퍼에 로그 추가
