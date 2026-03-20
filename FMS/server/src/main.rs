@@ -75,7 +75,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .serve_with_shutdown(grpc_addr, shutdown_signal());
 
     // ── 3. axum 웹 서버 (0.0.0.0:8080) ──
-    let app_state = AppState::new(pool.clone(), web, fms.clone());
+    let app_state = AppState::new(pool.clone(), web, fms.clone(), router.clone());
     let app = build_router(app_state);
     let web_listener = TcpListener::bind("0.0.0.0:8080").await?;
 

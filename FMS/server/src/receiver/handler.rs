@@ -25,8 +25,16 @@ impl CartStatusHandler {
         S: tokio_stream::Stream<Item = Result<CartStatus, Status>> + Unpin + Send,
     {
         let mut cart_id: Option<i32> = None;
+        let mut last_log_time = tokio::time::Instant::now();
 
         while let Some(Ok(status)) = stream.next().await {
+            // 주기적 로깅 (2초마다 콘솔 출력)
+            if last_log_time.elapsed().as_secs() >= 2 {
+                eprintln!("[gRPC][Cart-{}] Pos: ({:.2}, {:.2}) Yaw: {:.2} State: {}", 
+                    status.cart_id, status.x, status.y, status.yaw, status.state
+                );
+                last_log_time = tokio::time::Instant::now();
+            }
             // 첫 메시지에서 cart_id 확인 → CommandRouter에 등록
             if cart_id.is_none() {
                 cart_id = Some(status.cart_id);

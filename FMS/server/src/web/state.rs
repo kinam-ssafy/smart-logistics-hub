@@ -2,6 +2,7 @@ use sqlx::PgPool;
 use tokio::sync::broadcast;
 use crate::proto::fms_v1::CartStatus;
 use crate::state::FmsState;
+use crate::sender::CommandRouter;
 
 /// 웹 레이어 공유 상태
 /// gRPC에서 수신한 데이터를 WebSocket 클라이언트에 브로드캐스트할 때 사용.
@@ -30,10 +31,11 @@ pub struct AppState {
     pub pool: PgPool,
     pub web: WebState,
     pub fms: FmsState,
+    pub router: CommandRouter,
 }
 
 impl AppState {
-    pub fn new(pool: PgPool, web: WebState, fms: FmsState) -> Self {
-        Self { pool, web, fms }
+    pub fn new(pool: PgPool, web: WebState, fms: FmsState, router: CommandRouter) -> Self {
+        Self { pool, web, fms, router }
     }
 }
