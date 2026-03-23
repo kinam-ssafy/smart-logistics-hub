@@ -1,5 +1,6 @@
 pub mod auth;
 pub mod db;
+pub mod planner;
 pub mod proto;
 pub mod scheduler;
 pub mod service;

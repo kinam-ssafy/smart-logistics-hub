@@ -23,7 +23,7 @@ import requests
 
 # ── 기본값 ──────────────────────────────────────────
 DB_DSN = "host=localhost port=5432 dbname=fms user=fms password=***REDACTED***"
-FMS_URL = "http://localhost:8080"
+FMS_URL = "https://j14a604.p.ssafy.io"
 POLL_INTERVAL_SEC = 5
 
 
@@ -145,7 +145,7 @@ def create_order(conn, session_id: int, item_ids: list[int], max_items: int, seq
     주문 1건 생성: orders INSERT + order_lines INSERT (1~max_items 라인)
     pg_notify('new_order') 트리거가 자동으로 FMS 서버에 알림.
     """
-    order_number = f"ORD-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{seq:04d}"
+    order_number = f"ORD-{datetime.now(timezone.utc).strftime('%Y%m%d')}-S{session_id}-{seq:04d}"
     line_count = random.randint(1, max_items)
     selected_items = random.sample(item_ids, min(line_count, len(item_ids)))
 

@@ -1,6 +1,7 @@
 use sqlx::PgPool;
 use tokio::sync::broadcast;
 use crate::proto::fms_v1::CartStatus;
+use crate::state::FmsState;
 use crate::sender::CommandRouter;
 
 /// 웹 레이어 공유 상태
@@ -29,11 +30,12 @@ impl Default for WebState {
 pub struct AppState {
     pub pool: PgPool,
     pub web: WebState,
+    pub fms: FmsState,
     pub router: CommandRouter,
 }
 
 impl AppState {
-    pub fn new(pool: PgPool, web: WebState, router: CommandRouter) -> Self {
-        Self { pool, web, router }
+    pub fn new(pool: PgPool, web: WebState, fms: FmsState, router: CommandRouter) -> Self {
+        Self { pool, web, fms, router }
     }
 }

@@ -12,6 +12,7 @@ use super::ws::ws_cart_handler;
 use super::handlers::sessions::{list_sessions, get_session_result, compare_sessions};
 use super::handlers::dashboard::{get_orders, get_missions, get_carts, get_inventory};
 use super::handlers::voice::{post_voice, get_voice_logs};
+use super::handlers::debug::debug_plan;
 
 async fn health(State(state): State<AppState>) -> Json<Value> {
     let db_ok = sqlx::query_scalar::<_, i32>("SELECT 1")
@@ -94,6 +95,8 @@ pub fn build_router(state: AppState) -> Router {
         // 음성 로그 API
         .route("/api/voice", post(post_voice))
         .route("/api/voice/logs", get(get_voice_logs))
+        // 디버그: 경로 계획 테스트
+        .route("/api/debug/plan", post(debug_plan))
         // 테스트용 gRPC 메시지 전송 API
         .route("/api/test/command/{cart_id}", post(test_command))
         .layer(cors_layer())
