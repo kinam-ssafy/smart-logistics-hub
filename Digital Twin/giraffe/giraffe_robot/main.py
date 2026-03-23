@@ -47,10 +47,19 @@ class GiraffeRobot(Node):
             f'[State] x={s.x:.2f} y={s.y:.2f} yaw={s.yaw:.2f} '
             f'battery={s.battery:.1f} cart_state={s.cart_state}'
         )
-        self.get_logger().info(
-            f'[MissionState] mission={m.mission_id or "none"} '
-            f'node={m.node_index}/{len(m.nodes)} estop={m.estop}'
-        )
+        cur = m.current_node()
+        if cur:
+            self.get_logger().info(
+                f'[MissionState] mission={m.mission_id} '
+                f'node={m.node_index + 1}/{len(m.nodes)} '
+                f'dest=({cur.target_x:.2f}, {cur.target_y:.2f}) '
+                f'action={cur.action} estop={m.estop}'
+            )
+        else:
+            self.get_logger().info(
+                f'[MissionState] mission={m.mission_id or "none"} '
+                f'node={m.node_index}/{len(m.nodes)} (완료/대기) estop={m.estop}'
+            )
 
 
 def main(args=None):
