@@ -4,7 +4,9 @@ from rclpy.node import Node
 from rclpy.action import ActionClient
 from action_msgs.msg import GoalStatus
 from nav2_msgs.action import NavigateToPose
-from geometry_msgs.msg import PoseStamped
+from geometry_msgs.msg import PoseStamped, Point
+from std_msgs.msg import ColorRGBA
+from visualization_msgs.msg import Marker, MarkerArray
 
 from giraffe_robot.state import RobotState
 from giraffe_robot.mission_state import MissionState
@@ -25,14 +27,18 @@ class Navigator:
         self._reporter = reporter
         self._logger = node.get_logger()
 
-        # Nav2 action client (절대 경로 — Nav2는 네임스페이스 없이 실행됨)
-        self._nav_client = ActionClient(node, NavigateToPose, '/navigate_to_pose')
+        # Nav2 action client (상대 경로 — 네임스페이스에 따라 자동 해석)
+        # /robot_01 ns → /robot_01/navigate_to_pose
+        self._nav_client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
 
         # 내부 상태
         self._goal_handle = None   # 현재 활성 Nav2 goal
         self._navigating = False   # Nav2 goal 진행 중 여부
         self._working = False      # 작업(PICKUP 등) 진행 중 여부
         self._work_timer = None    # 작업 완료 타이머
+
+        # RViz2 미션 웨이포인트 시각화 (상대 경로 → /robot_XX/mission_waypoints)
+        self._marker_pub = node.create_publisher(MarkerArray, 'mission_waypoints', 10)
 
         # 10Hz 루프
         node.create_timer(0.1, self._tick)
@@ -64,8 +70,92 @@ class Navigator:
                 self._logger.info('[Navigator] 미션 완료 → IDLE')
             return
 
-        # 새 노드로 이동 시작
+        # 새 노드로 이동 시작 — 전체 경로 대비 진행 상황 로깅
+        total = len(self._mission.nodes)
+        idx = self._mission.node_index
+        self._logger.info(
+            f'[Navigator] ── 미션 진행 [{idx+1}/{total}] ──'
+        )
+        for i, n in enumerate(self._mission.nodes):
+            marker = '→' if i == idx else ' '
+            self._logger.info(
+                f'[Navigator]  {marker} [{i}] node={n.node_id} '
+                f'({n.target_x:.2f}, {n.target_y:.2f}) action={n.action}'
+            )
+        self._publish_waypoint_markers()
         self._send_nav_goal(node)
+
+    # ------------------------------------------------------------------
+    # RViz2 미션 웨이포인트 마커 publish
+    # ------------------------------------------------------------------
+    def _publish_waypoint_markers(self):
+        ma = MarkerArray()
+        now = self._node.get_clock().now().to_msg()
+        idx = self._mission.node_index
+        nodes = self._mission.nodes
+
+        # 1) 경로 연결선 (LINE_STRIP)
+        line = Marker()
+        line.header.frame_id = 'map'
+        line.header.stamp = now
+        line.ns = 'mission_path'
+        line.id = 0
+        line.type = Marker.LINE_STRIP
+        line.action = Marker.ADD
+        line.scale.x = 0.15  # 선 두께
+        line.color = ColorRGBA(r=0.3, g=0.7, b=1.0, a=0.6)
+        line.pose.orientation.w = 1.0
+        for n in nodes:
+            line.points.append(Point(x=float(n.target_x), y=float(n.target_y), z=0.1))
+        ma.markers.append(line)
+
+        # 2) 각 웨이포인트 구체
+        for i, n in enumerate(nodes):
+            m = Marker()
+            m.header.frame_id = 'map'
+            m.header.stamp = now
+            m.ns = 'mission_nodes'
+            m.id = i
+            m.type = Marker.SPHERE
+            m.action = Marker.ADD
+            m.pose.position.x = float(n.target_x)
+            m.pose.position.y = float(n.target_y)
+            m.pose.position.z = 0.2
+            m.pose.orientation.w = 1.0
+
+            if i == idx:
+                # 현재 목적지: 크고 빨간색
+                m.scale.x = m.scale.y = m.scale.z = 0.8
+                m.color = ColorRGBA(r=1.0, g=0.2, b=0.2, a=1.0)
+            elif i < idx:
+                # 완료된 노드: 작고 초록색
+                m.scale.x = m.scale.y = m.scale.z = 0.3
+                m.color = ColorRGBA(r=0.2, g=0.9, b=0.2, a=0.5)
+            else:
+                # 대기 중: 중간 노란색
+                m.scale.x = m.scale.y = m.scale.z = 0.4
+                m.color = ColorRGBA(r=1.0, g=0.8, b=0.0, a=0.7)
+            ma.markers.append(m)
+
+        # 3) 각 웨이포인트 번호 텍스트
+        for i, n in enumerate(nodes):
+            t = Marker()
+            t.header.frame_id = 'map'
+            t.header.stamp = now
+            t.ns = 'mission_labels'
+            t.id = i
+            t.type = Marker.TEXT_VIEW_FACING
+            t.action = Marker.ADD
+            t.pose.position.x = float(n.target_x)
+            t.pose.position.y = float(n.target_y)
+            t.pose.position.z = 1.0
+            t.pose.orientation.w = 1.0
+            t.scale.z = 0.5  # 텍스트 크기
+            t.color = ColorRGBA(r=1.0, g=1.0, b=1.0, a=1.0)
+            t.text = f'{i}'
+            ma.markers.append(t)
+
+        self._marker_pub.publish(ma)
 
     # ------------------------------------------------------------------
     # Nav2 goal 전송
@@ -176,6 +266,7 @@ class Navigator:
         self._mission.node_index += 1
 
         if self._mission.is_complete():
+            self._state.current_mission_id = ''
             self._reporter.report_state(CartState.IDLE)
             self._logger.info(f'[Navigator] 미션 완료 mission={self._mission.mission_id}')
         else:
@@ -196,6 +287,7 @@ class Navigator:
         if node is None:
             return
 
+        self._state.current_mission_id = ''
         self._reporter.report_result(node.node_id, ActionResult.PATH_BLOCKED)
         self._reporter.report_state(CartState.ERROR)
         self._logger.error(f'[Navigator] 이동 실패 node={node.node_id} → ERROR')
