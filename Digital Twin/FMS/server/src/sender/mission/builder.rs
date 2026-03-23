@@ -90,8 +90,8 @@ pub async fn build_mission(
         t = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, dwell_sec);
 
         route_log.push(format!(
-            "  → PICKUP[{}] ({:.2}, {:.2}) 층={} | 이동 {}초 + 피킹 {}초",
-            i, goal.0, goal.1, target.floor_level, travel, dwell_sec
+            "  → PICKUP[{}] {} (바코드:{}) 층={} ({:.2}, {:.2}) | 이동 {}초 + 피킹 {}초",
+            i, target.item_name, target.barcode, target.floor_level, goal.0, goal.1, travel, dwell_sec
         ));
 
         current_pos = goal;
@@ -180,7 +180,7 @@ pub async fn build_mission(
         return None;
     }
 
-    eprintln!(
+    println!(
         "[mission] {} | cart={} | 총 노드={} | 예상 소요={}초\n{}",
         mission_id, cart_id, nodes.len(), t,
         route_log.join("\n")
