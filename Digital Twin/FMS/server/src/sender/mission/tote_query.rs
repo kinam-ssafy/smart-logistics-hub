@@ -22,7 +22,7 @@ pub async fn fetch_pick_targets(pool: &PgPool, lines: &[OrderLine]) -> Vec<PickT
     for line in lines {
         let row = sqlx::query_as::<_, PickTarget>(
             "SELECT $1::int AS line_id, \
-                    i.name_ko AS item_name, \
+                    i.name AS item_name, \
                     t.tote_id, t.barcode, t.floor_level, \
                     w.ros_x, w.ros_y \
              FROM totes t \
