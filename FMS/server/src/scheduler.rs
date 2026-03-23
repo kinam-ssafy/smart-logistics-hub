@@ -3,7 +3,7 @@ use sqlx::postgres::PgListener;
 
 use crate::sender::CommandRouter;
 use crate::sender::mission::builder;
-use crate::state::FmsState;
+use crate::state::{FmsState, ActiveMission, ActiveNode};
 use crate::state::flush;
 
 /// 배터리 임계값 — 이 값 이상인 IDLE 카트만 미션 배정 대상
@@ -124,7 +124,24 @@ pub async fn try_dispatch(
     match cmd {
         Some(cmd) => {
             let mission_id = cmd.mission_id.clone();
+            let active = ActiveMission {
+                mission_id: mission_id.clone(),
+                cart_id,
+                order_id: Some(order_id),
+                nodes: cmd.nodes.iter().map(|n| ActiveNode {
+                    node_id: n.node_id.clone(),
+                    target_x: n.target_x,
+                    target_y: n.target_y,
+                    action: n.action,
+                    target_item: if n.target_item.is_empty() { None } else { Some(n.target_item.clone()) },
+                    target_quantity: n.target_quantity,
+                    target_floor: n.target_floor,
+                }).collect(),
+                current_node_index: 0,
+            };
+
             if router.send_to_cart(cart_id, cmd).await {
+                fms.missions.write().await.register(active);
                 println!("미션 발급: order={order_id} → cart={cart_id} mission={mission_id}");
             } else {
                 eprintln!("미션 전송 실패: cart={cart_id} 연결 없음");
