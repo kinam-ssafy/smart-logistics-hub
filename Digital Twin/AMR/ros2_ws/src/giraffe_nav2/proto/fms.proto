@@ -1,0 +1,123 @@
+syntax = "proto3";
+
+package fms.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// ---------------------------------------------------------
+// 1. 카트 상태 및 행동 정의
+// ---------------------------------------------------------
+enum CartState {
+  CART_STATE_UNSPECIFIED = 0;
+  CART_STATE_IDLE = 1;
+  CART_STATE_MOVING = 2;
+  CART_STATE_AVOIDING = 3;       // 일시적 장애물 감지 → 로컬 대기 중
+  CART_STATE_WORKING = 4;
+  CART_STATE_CHARGING = 5;
+  CART_STATE_ERROR = 6;
+  CART_STATE_WAITING_REROUTE = 7; // 지속적 장애물 → 서버에 경로 재요청 후 대기
+}
+
+enum ActionType {
+  ACTION_NONE = 0;
+  ACTION_PICKUP = 1;
+  ACTION_DROPOFF = 2;
+  ACTION_CHARGE = 3;
+  ACTION_HUMAN_ASSIST = 4;
+  ACTION_RESTOCK = 5;
+}
+
+enum ActionResult {
+  RESULT_UNKNOWN = 0;
+  RESULT_SUCCESS = 1;
+  RESULT_FAILED_GENERIC = 2;
+  RESULT_PICKUP_FAILED = 3;
+  RESULT_PATH_BLOCKED = 4;       // Nav2가 해당 격자 통행 불가 판정
+  RESULT_BLOCKED_TRANSIENT = 5;  // 일시적 장애물로 대기 후 재시도 예정
+  RESULT_REROUTE_REQUESTED = 6;  // 서버에 경로 재할당 요청함
+}
+
+enum CommandType {
+  CMD_MISSION = 0;
+  CMD_ESTOP = 1;
+  CMD_RESUME = 2;
+  CMD_REROUTE = 3;               // 서버가 새 경로를 내려줌 (기존 미션 대체)
+}
+
+// ---------------------------------------------------------
+// 2. 장애물 보고 (카트 → 서버)
+// ---------------------------------------------------------
+enum ObstacleType {
+  OBSTACLE_UNKNOWN = 0;
+  OBSTACLE_TRANSIENT = 1;        // 사람, 이동 중인 다른 로봇
+  OBSTACLE_PERSISTENT = 2;       // 고장 로봇, 낙하 화물
+}
+
+message ObstacleReport {
+  string blocked_node_id = 1;    // 통행 불가 격자 노드 ID
+  float blocked_x = 2;
+  float blocked_y = 3;
+  ObstacleType obstacle_type = 4;
+  int32 retry_count = 5;         // 이 노드에서 재시도한 횟수
+  float estimated_clear_sec = 6; // 예상 해소 시간 (0 = 모름)
+}
+
+// ---------------------------------------------------------
+// 3. 미션 노드 및 대안 경로 (서버 → 카트)
+// ---------------------------------------------------------
+message MissionNode {
+  string node_id = 1;
+  float target_x = 2;
+  float target_y = 3;
+  ActionType action = 4;
+  string target_item = 5;
+  int32 target_quantity = 6;
+  int32 target_floor = 7;
+  float target_yaw = 8;          // 도착 시 방향 (rad). 0이면 무시.
+}
+
+message AlternatePath {
+  string path_id = 1;
+  int32 diverge_after_node_index = 2;  // 1차 경로 몇 번째 이후 분기
+  repeated MissionNode nodes = 3;
+  int32 priority = 4;                  // 낮을수록 우선 (1 = 최우선)
+}
+
+message MissionCommand {
+  string mission_id = 1;
+  repeated MissionNode nodes = 2;              // 1차 경로
+  int32 cart_id = 3;
+  CommandType command_type = 4;
+  repeated AlternatePath alternate_paths = 5;  // 서버 사전 계산 대안 경로
+}
+
+// ---------------------------------------------------------
+// 4. 카트 상태 보고 (카트 → 서버)
+// ---------------------------------------------------------
+message CartStatus {
+  int32 cart_id = 1;
+  float x = 2;
+  float y = 3;
+  float yaw = 4;
+  CartState state = 5;
+  float battery_level = 6;
+
+  string current_mission_id = 7;
+  string last_processed_node_id = 8;
+  ActionResult last_action_result = 9;
+  google.protobuf.Timestamp timestamp = 10;
+
+  // [v2] 격자 기반 상태 보고
+  string current_grid_node_id = 11;    // 현재 위치 격자 노드
+  int32 current_node_index = 12;
+  int32 total_node_count = 13;
+  ObstacleReport obstacle_report = 14; // 막혔을 때만 채움
+  string active_path_id = 15;          // "primary" 또는 대안 path_id
+}
+
+// ---------------------------------------------------------
+// 5. gRPC 서비스
+// ---------------------------------------------------------
+service FleetManagement {
+  rpc ControlStream(stream CartStatus) returns (stream MissionCommand);
+}

@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(mkdir:*)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS\" && mkdir -p server db web)",
+      "Bash(ls -la \"C:\\\\Users\\\\SSAFY\\\\Desktop\\\\pjt\\\\S14P21A604\\\\FMS\\\\web\\\\\" 2>/dev/null || ls -la \"/c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web/\" 2>/dev/null || echo \"Directory path needs conversion\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | grep \"npm error\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | tail -5)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm run build 2>&1)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npm install 2>&1 | grep \"npm error\" | head -10)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && mv next.config.ts next.config.mjs)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && rm -rf .next)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && sed -i 's/<meshToonMaterial/<meshLambertMaterial/g; s/<\\\\/meshToonMaterial>/<\\\\/meshLambertMaterial>/g' components/scene/objects/Cart.tsx components/scene/objects/Floor.tsx components/scene/objects/GiraffeBot.tsx components/scene/objects/Shelf.tsx components/scene/objects/Tote.tsx)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && grep -n \"meshLambertMaterial\\\\|meshToonMaterial\\\\|meshStandardMaterial\\\\|meshBasicMaterial\" components/scene/objects/*.tsx | head -50)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && sed -i 's/<meshLambertMaterial/<meshStandardMaterial roughness={1} metalness={0}/g' components/scene/objects/Cart.tsx components/scene/objects/Floor.tsx components/scene/objects/GiraffeBot.tsx components/scene/objects/Shelf.tsx components/scene/objects/Tote.tsx components/scene/objects/Wall.tsx)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && node -e \"const v = require\\('./node_modules/@react-three/drei/package.json'\\); console.log\\(v.version\\)\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && rm -rf .next && echo \"done\")",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npx tsc --noEmit 2>&1 | head -60)",
+      "Bash(cd \"C:/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web\" && npx tsc --noEmit 2>&1)",
+      "Bash(find \"/c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS\" -name \"*.csv\" -o -name \"products.md\" -o -name \"*shelf*\" -o -name \"*waypoint*\" 2>/dev/null | grep -v node_modules | grep -v target | head -30)",
+      "Bash(cd /c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS && node -e \"\nconst data = require\\('./db/shelf_slot_waypoints.json'\\);\n\n// Extract unique shelves using slot 3 \\(center slot\\) for X position\nconst shelves = new Map\\(\\);\nfor \\(const entry of data\\) {\n  const key = entry.shelf_name;\n  if \\(entry.slot === 3\\) {\n    const cat = key.match\\(/Shelf_5floor_\\([A-G]\\)/\\)?.[1] ?? 'A';\n    shelves.set\\(key, { name: key, cat, wx: entry.waypoint_x, wz: entry.waypoint_z }\\);\n  }\n}\n\n// Compute X/Z ranges\nconst xs = [...shelves.values\\(\\)].map\\(s => s.wx\\);\nconst zs = [...shelves.values\\(\\)].map\\(s => s.wz\\);\nconst minX = Math.min\\(...xs\\), maxX = Math.max\\(...xs\\);\nconst minZ = Math.min\\(...zs\\), maxZ = Math.max\\(...zs\\);\nconsole.log\\('Count:', shelves.size\\);\nconsole.log\\('X range:', minX.toFixed\\(4\\), 'to', maxX.toFixed\\(4\\), '=> center', \\(\\(minX+maxX\\)/2\\).toFixed\\(4\\)\\);\nconsole.log\\('Z range:', minZ.toFixed\\(4\\), 'to', maxZ.toFixed\\(4\\), '=> center', \\(\\(minZ+maxZ\\)/2\\).toFixed\\(4\\)\\);\n\n// By category\nconst cats = {};\nfor \\(const s of shelves.values\\(\\)\\) {\n  cats[s.cat] = \\(cats[s.cat] || 0\\) + 1;\n}\nconsole.log\\('Categories:', JSON.stringify\\(cats\\)\\);\n\n// Show first 5 entries per category\nfor \\(const cat of ['A','B','C','D','E','F','G']\\) {\n  const catShelves = [...shelves.values\\(\\)].filter\\(s => s.cat === cat\\).slice\\(0, 3\\);\n  console.log\\(cat + ':', catShelves.map\\(s => JSON.stringify\\({wx:s.wx,wz:s.wz}\\)\\).join\\(', '\\)\\);\n}\n\")",
+      "Bash(node -e \":*)",
+      "Read(//tmp/**)",
+      "Bash(cd /c/Users/SSAFY/Desktop/pjt/S14P21A604/FMS/web && npx tsc --noEmit 2>&1 | head -30)",
+      "Bash(npx tsc:*)",
+      "Bash(cd:*)",
+      "Bash(find:*)",
+      "Bash(git add:*)",
+      "Bash(openssl rand:*)"
+    ]
+  }
+}
