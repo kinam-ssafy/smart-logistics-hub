@@ -1,0 +1,32 @@
+# pointcloud_to_laserscan configuration
+# 3D LiDAR (Ouster OS1-32) → 2D LaserScan 변환 (선택사항)
+
+pc2scan_fl:
+  ros__parameters:
+    target_frame: robot_01/base_link
+    transform_tolerance: 0.1
+    min_height: -0.1
+    max_height: 1.0
+    angle_min: -3.14159
+    angle_max: 3.14159
+    angle_increment: 0.00611
+    scan_time: 0.1
+    range_min: 0.3
+    range_max: 40.0
+    use_inf: true
+    inf_epsilon: 1.0
+
+pc2scan_rr:
+  ros__parameters:
+    target_frame: robot_01/base_link
+    transform_tolerance: 0.1
+    min_height: -0.1
+    max_height: 1.0
+    angle_min: -3.14159
+    angle_max: 3.14159
+    angle_increment: 0.00611
+    scan_time: 0.1
+    range_min: 0.3
+    range_max: 40.0
+    use_inf: true
+    inf_epsilon: 1.0

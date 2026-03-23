@@ -1,0 +1,30 @@
+# ROS2 build artifacts
+ros2_ws/build/
+ros2_ws/install/
+ros2_ws/log/
+
+# Proto generated files
+**/proto_gen/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Map editing artifacts (keep only .pgm + .yaml)
+maps/*_backup.*
+maps/*_cleaned.*
+maps/*_editable.*
+maps/*_original.*
+maps/*.png
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
