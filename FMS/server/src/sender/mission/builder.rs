@@ -68,24 +68,31 @@ pub async fn build_mission(
     let mut current_pos = (cart_x, cart_y);
     let mut segment_idx: usize = 0;
 
+    // 경로 로그용
+    let mut route_log: Vec<String> = Vec::new();
+    route_log.push(format!("  출발: ({:.2}, {:.2})", cart_x, cart_y));
+
     // ── PICKUP × N ──
     for (i, target) in targets.iter().enumerate() {
         let goal = (target.ros_x, target.ros_y);
 
-        // 경로 계획: current → 선반
         let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
-        t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let travel = arrive_t - t;
+        t = arrive_t;
 
-        // 이동 노드 삽입
         nodes.extend(route_to_move_nodes(&route, segment_idx));
         segment_idx += 1;
 
-        // 피킹 노드
         nodes.push(node_builder::build_pickup_node(target, i));
 
-        // 체류 예약 (층별 시간, 1개)
         let dwell_sec = dwell::pickup_dwell(target.floor_level as u32, 1);
         t = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, dwell_sec);
+
+        route_log.push(format!(
+            "  → PICKUP[{}] ({:.2}, {:.2}) 층={} | 이동 {}초 + 피킹 {}초",
+            i, goal.0, goal.1, target.floor_level, travel, dwell_sec
+        ));
 
         current_pos = goal;
     }
@@ -94,7 +101,9 @@ pub async fn build_mission(
     {
         let goal = (dropoff.ros_x, dropoff.ros_y);
         let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
-        t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let travel = arrive_t - t;
+        t = arrive_t;
 
         nodes.extend(route_to_move_nodes(&route, segment_idx));
         segment_idx += 1;
@@ -102,10 +111,15 @@ pub async fn build_mission(
         nodes.push(node_builder::build_dropoff_node(&dropoff));
         t = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, DROPOFF_DWELL);
 
+        route_log.push(format!(
+            "  → DROPOFF ({:.2}, {:.2}) | 이동 {}초 + 반출 {}초",
+            goal.0, goal.1, travel, DROPOFF_DWELL
+        ));
+
         current_pos = goal;
     }
 
-    // ── END_WAY_POINT (반출→충전 사이 경유) ──
+    // ── END_WAY_POINT ──
     {
         let end_wp = fms.map.zone_waypoints
             .get("End_Way_Point")
@@ -113,12 +127,13 @@ pub async fn build_mission(
         let goal = (end_wp.x, end_wp.y);
 
         let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
-        t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let travel = arrive_t - t;
+        t = arrive_t;
 
         nodes.extend(route_to_move_nodes(&route, segment_idx));
         segment_idx += 1;
 
-        // End_Way_Point는 단순 통과 지점
         nodes.push(MissionNode {
             node_id: "end_way".into(),
             target_x: end_wp.x as f32,
@@ -129,19 +144,31 @@ pub async fn build_mission(
             target_floor: 0,
         });
 
+        route_log.push(format!(
+            "  → END_WAY_POINT ({:.2}, {:.2}) | 이동 {}초",
+            goal.0, goal.1, travel
+        ));
+
         current_pos = goal;
     }
 
-    // ── CHARGE (홈 충전구역) ──
+    // ── CHARGE ──
     {
         let goal = (charge.ros_x, charge.ros_y);
         let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
-        t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
+        let travel = arrive_t - t;
+        t = arrive_t;
 
         nodes.extend(route_to_move_nodes(&route, segment_idx));
 
         nodes.push(node_builder::build_charge_node(&charge));
         let _ = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, CHARGE_DOCK_DWELL);
+
+        route_log.push(format!(
+            "  → CHARGE ({:.2}, {:.2}) | 이동 {}초",
+            goal.0, goal.1, travel
+        ));
     }
 
     // DB INSERT
@@ -154,8 +181,9 @@ pub async fn build_mission(
     }
 
     eprintln!(
-        "[builder] 미션 생성: {} | cart={} | nodes={} | 예상 소요={}초",
+        "[mission] {} | cart={} | 총 노드={} | 예상 소요={}초\n{}",
         mission_id, cart_id, nodes.len(), t,
+        route_log.join("\n")
     );
 
     Some(MissionCommand {
