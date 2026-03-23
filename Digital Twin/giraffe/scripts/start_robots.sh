@@ -1,39 +1,142 @@
 #!/usr/bin/env bash
-# 사용법: ./scripts/start_robots.sh <로봇대수>
-# 예:     ./scripts/start_robots.sh 10
+# =============================================================================
+# 멀티 로봇 파이프라인 실행 스크립트
+# =============================================================================
+# 사용법: ./scripts/start_robots.sh <로봇대수> [옵션]
+# 예:     ./scripts/start_robots.sh 5
+#         ./scripts/start_robots.sh 3 --rviz        # 첫 번째 로봇에 RViz 활성화
+#         ./scripts/start_robots.sh 1 --nav2-only    # Nav2만 실행 (giraffe_robot 제외)
 #
-# cart_id : int32 (fms.proto CartStatus.cart_id / MissionCommand.cart_id 동일)
-# 범위    : 1 ~ N (최대 50)
+# 실행 순서:
+#   1. ROS-TCP-Endpoint (Unity ↔ ROS2 브릿지, 1개)
+#   2. Nav2 스택 (로봇별 네임스페이스, robot_01 ~ robot_N)
+#   3. giraffe_robot (FMS gRPC 연동, cart_id 1 ~ N)
+#
+# 네임스페이스 형식: robot_01, robot_02, ... robot_50
+#   - Unity GiraffeBotSensorManager.robotNamespace 와 일치
+#   - Nav2 launch robot_namespace 인자와 일치
+#   - giraffe_robot --ros-args -r __ns:=/robot_XX 와 일치
+# =============================================================================
 
 set -e
 
 N=${1:-1}
+ENABLE_RVIZ=false
+NAV2_ONLY=false
+
+# 옵션 파싱
+shift || true
+for arg in "$@"; do
+    case $arg in
+        --rviz)     ENABLE_RVIZ=true ;;
+        --nav2-only) NAV2_ONLY=true ;;
+    esac
+done
 
 if [[ $N -lt 1 || $N -gt 50 ]]; then
     echo "ERROR: 로봇 대수는 1~50 사이여야 합니다. (입력값: $N)"
     exit 1
 fi
 
-echo "로봇 $N 대 기동 시작 (cart_id: 1 ~ $N)"
-
-PIDS=()
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_DIR="$(dirname "$SCRIPT_DIR")"
 
+# ROS2 환경 소싱
+source /opt/ros/humble/setup.bash
+source ~/ros2_ws/install/setup.bash 2>/dev/null || true
+
+PIDS=()
+
+cleanup() {
+    echo ""
+    echo "=== 종료 중 ==="
+    for pid in "${PIDS[@]}"; do
+        kill "$pid" 2>/dev/null
+    done
+    # 자식 프로세스 그룹 전체 종료
+    kill 0 2>/dev/null
+    wait 2>/dev/null
+    echo "=== 전체 종료 완료 ==="
+    exit 0
+}
+trap cleanup SIGINT SIGTERM
+
+echo "============================================="
+echo "  멀티 로봇 파이프라인 시작 ($N 대)"
+echo "  네임스페이스: robot_01 ~ robot_$(printf '%02d' $N)"
+echo "============================================="
+
+# -----------------------------------------------------------------
+# 1. ROS-TCP-Endpoint (Unity ↔ ROS2 브릿지)
+# -----------------------------------------------------------------
+echo ""
+echo "[1/3] ROS-TCP-Endpoint 시작..."
+ros2 run ros_tcp_endpoint default_server_endpoint \
+    --ros-args -p ROS_IP:=0.0.0.0 &
+PIDS+=($!)
+echo "  PID: ${PIDS[-1]}"
+sleep 2  # endpoint 초기화 대기
+
+# -----------------------------------------------------------------
+# 2. Nav2 스택 (로봇별)
+# -----------------------------------------------------------------
+echo ""
+echo "[2/3] Nav2 스택 시작 ($N 대)..."
+
 for i in $(seq 1 $N); do
-    cd "$PACKAGE_DIR" && python3 -m giraffe_robot.main \
-        --ros-args \
-        -r __ns:=/robot_$i \
-        -p cart_id:=$i \
-        &
+    NS=$(printf 'robot_%02d' $i)
+    RVIZ_FLAG="false"
+    if [[ $i -eq 1 && "$ENABLE_RVIZ" == "true" ]]; then
+        RVIZ_FLAG="true"
+    fi
+
+    echo "  Nav2 [$NS] 시작 (use_rviz=$RVIZ_FLAG)..."
+    ros2 launch giraffe_nav2 giraffe_nav2.launch.py \
+        robot_namespace:=$NS \
+        use_rviz:=$RVIZ_FLAG &
     PIDS+=($!)
-    echo "  robot_$i 기동 (PID: ${PIDS[-1]})"
+    echo "    PID: ${PIDS[-1]}"
+
+    # Nav2 lifecycle 초기화를 위해 약간 대기
+    sleep 3
 done
 
-echo "전체 $N 대 기동 완료"
+# -----------------------------------------------------------------
+# 3. giraffe_robot (FMS gRPC 연동)
+# -----------------------------------------------------------------
+if [[ "$NAV2_ONLY" == "false" ]]; then
+    echo ""
+    echo "[3/3] giraffe_robot 시작 ($N 대)..."
 
-# Ctrl+C 시 전체 종료
-trap 'echo "종료 중..."; kill "${PIDS[@]}" 2>/dev/null; exit 0' SIGINT SIGTERM
+    # Nav2가 모두 active 될 때까지 대기
+    echo "  Nav2 활성화 대기 (10초)..."
+    sleep 10
 
+    for i in $(seq 1 $N); do
+        NS=$(printf 'robot_%02d' $i)
+
+        cd "$PACKAGE_DIR" && python3 -m giraffe_robot.main \
+            --ros-args \
+            -r __ns:=/$NS \
+            -p cart_id:=$i \
+            &
+        PIDS+=($!)
+        echo "  giraffe_robot [$NS] cart_id=$i (PID: ${PIDS[-1]})"
+    done
+else
+    echo ""
+    echo "[3/3] --nav2-only 모드: giraffe_robot 건너뜀"
+fi
+
+echo ""
+echo "============================================="
+echo "  전체 $N 대 기동 완료"
+echo "  Ctrl+C 로 전체 종료"
+echo "============================================="
+echo ""
+echo "  토픽 확인: ros2 topic list | grep robot_"
+echo "  노드 확인: ros2 node list | grep robot_"
+echo ""
+
+# 모든 프로세스 대기
 wait "${PIDS[@]}"
