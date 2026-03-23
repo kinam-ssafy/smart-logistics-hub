@@ -37,11 +37,13 @@ pub async fn build_mission(
 ) -> Option<MissionCommand> {
     let lines = order_query::fetch_order_lines(pool, order_id).await;
     if lines.is_empty() {
+        eprintln!("[build_mission] 실패: order={order_id} 주문 라인 없음 (order_lines PENDING 없음)");
         return None;
     }
 
     let targets = tote_query::fetch_pick_targets(pool, &lines).await;
     if targets.is_empty() {
+        eprintln!("[build_mission] 실패: order={order_id} 피킹 대상 tote 없음 (재고 소진 또는 item 매핑 오류)");
         return None;
     }
 
@@ -49,14 +51,22 @@ pub async fn build_mission(
         zone_query::fetch_dropoff_zone(pool),
         zone_query::fetch_charge_zone(pool, cart_id),
     );
-    let dropoff = dropoff?;
-    let charge = charge?;
+    let dropoff = match dropoff {
+        Some(d) => d,
+        None => { eprintln!("[build_mission] 실패: DROPOFF 구역 없음 (map_zones 확인)"); return None; }
+    };
+    let charge = match charge {
+        Some(c) => c,
+        None => { eprintln!("[build_mission] 실패: cart={cart_id} 충전 구역 없음 (home_zone_id 미설정)"); return None; }
+    };
 
     // 카트 현재 위치 가져오기
     let (cart_x, cart_y) = {
         let carts = fms.carts.read().await;
-        let cart = carts.get(cart_id)?;
-        (cart.x as f64, cart.y as f64)
+        match carts.get(cart_id) {
+            Some(cart) => (cart.x as f64, cart.y as f64),
+            None => { eprintln!("[build_mission] 실패: cart={cart_id} 위치 정보 없음 (gRPC 연결 전?)"); return None; }
+        }
     };
 
     let graph = &fms.graph;
@@ -76,7 +86,10 @@ pub async fn build_mission(
     for (i, target) in targets.iter().enumerate() {
         let goal = (target.ros_x, target.ros_y);
 
-        let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
+        let route = match planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t) {
+            Some(r) => r,
+            None => { eprintln!("[build_mission] 실패: PICKUP[{i}] 경로 없음 ({:.2},{:.2}) → ({:.2},{:.2})", current_pos.0, current_pos.1, goal.0, goal.1); return None; }
+        };
         let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
         let travel = arrive_t - t;
         t = arrive_t;
@@ -100,7 +113,10 @@ pub async fn build_mission(
     // ── DROPOFF ──
     {
         let goal = (dropoff.ros_x, dropoff.ros_y);
-        let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
+        let route = match planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t) {
+            Some(r) => r,
+            None => { eprintln!("[build_mission] 실패: DROPOFF 경로 없음 ({:.2},{:.2}) → ({:.2},{:.2})", current_pos.0, current_pos.1, goal.0, goal.1); return None; }
+        };
         let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
         let travel = arrive_t - t;
         t = arrive_t;
@@ -121,12 +137,16 @@ pub async fn build_mission(
 
     // ── END_WAY_POINT ──
     {
-        let end_wp = fms.map.zone_waypoints
-            .get("End_Way_Point")
-            .and_then(|pts| pts.first())?;
+        let end_wp = match fms.map.zone_waypoints.get("End_Way_Point").and_then(|pts| pts.first()) {
+            Some(wp) => wp,
+            None => { eprintln!("[build_mission] 실패: End_Way_Point 구역 없음 (ros_waypoints.json 확인)"); return None; }
+        };
         let goal = (end_wp.x, end_wp.y);
 
-        let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
+        let route = match planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t) {
+            Some(r) => r,
+            None => { eprintln!("[build_mission] 실패: END_WAY_POINT 경로 없음 ({:.2},{:.2}) → ({:.2},{:.2})", current_pos.0, current_pos.1, goal.0, goal.1); return None; }
+        };
         let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
         let travel = arrive_t - t;
         t = arrive_t;
@@ -155,7 +175,10 @@ pub async fn build_mission(
     // ── CHARGE ──
     {
         let goal = (charge.ros_x, charge.ros_y);
-        let route = planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t)?;
+        let route = match planner::plan_route(graph, &mut table, cart_id, current_pos, goal, t) {
+            Some(r) => r,
+            None => { eprintln!("[build_mission] 실패: CHARGE 경로 없음 ({:.2},{:.2}) → ({:.2},{:.2})", current_pos.0, current_pos.1, goal.0, goal.1); return None; }
+        };
         let arrive_t = route.waypoints.last().map(|&(_, _, t)| t).unwrap_or(t);
         let travel = arrive_t - t;
         t = arrive_t;
