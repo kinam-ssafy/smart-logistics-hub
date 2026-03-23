@@ -176,6 +176,7 @@ class Navigator:
         self._mission.node_index += 1
 
         if self._mission.is_complete():
+            self._state.current_mission_id = ''
             self._reporter.report_state(CartState.IDLE)
             self._logger.info(f'[Navigator] 미션 완료 mission={self._mission.mission_id}')
         else:
@@ -196,6 +197,7 @@ class Navigator:
         if node is None:
             return
 
+        self._state.current_mission_id = ''
         self._reporter.report_result(node.node_id, ActionResult.PATH_BLOCKED)
         self._reporter.report_state(CartState.ERROR)
         self._logger.error(f'[Navigator] 이동 실패 node={node.node_id} → ERROR')
