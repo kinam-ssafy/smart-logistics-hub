@@ -79,7 +79,10 @@ pub async fn try_dispatch(
     // IDLE + 배터리 충분 + 미션 없는 카트 선택
     let cart_id = match fms.carts.read().await.find_dispatchable_cart(MIN_BATTERY) {
         Some(id) => id,
-        None => return, // 가용 카트 없음
+        None => {
+            println!("미션 대기: 가용 카트 없음 (IDLE + 배터리>{}%)", MIN_BATTERY);
+            return;
+        }
     };
 
     // PENDING 주문 조회
@@ -105,6 +108,8 @@ pub async fn try_dispatch(
         }
     };
 
+    println!("미션 발급 시도: order={order_id} → cart={cart_id}");
+
     // 주문 상태를 PROCESSING으로 먼저 업데이트 (중복 발급 방지)
     let updated = sqlx::query(
         "UPDATE orders SET status = 'PROCESSING', assigned_at = NOW() \
@@ -124,6 +129,24 @@ pub async fn try_dispatch(
     match cmd {
         Some(cmd) => {
             let mission_id = cmd.mission_id.clone();
+
+            // 노드 목록 출력
+            let action_name = |a: i32| match a {
+                0 => "MOVE",
+                1 => "PICKUP",
+                2 => "DROPOFF",
+                3 => "CHARGE",
+                4 => "HUMAN_ASSIST",
+                5 => "RESTOCK",
+                _ => "?",
+            };
+            let node_lines: Vec<String> = cmd.nodes.iter().enumerate().map(|(i, n)| {
+                format!("  [{:02}] {} ({:.2}, {:.2}) {}",
+                    i, n.node_id, n.target_x, n.target_y, action_name(n.action))
+            }).collect();
+            println!("[노드 목록] mission={} 총 {}개\n{}",
+                mission_id, cmd.nodes.len(), node_lines.join("\n"));
+
             let active = ActiveMission {
                 mission_id: mission_id.clone(),
                 cart_id,
