@@ -57,10 +57,6 @@ impl CartStateCache {
     /// 동일 배터리면 cart_id가 작은 카트 우선.
     pub fn find_dispatchable_cart(&self, min_battery: f32) -> Option<i32> {
         use crate::proto::fms_v1::CartState;
-        for (id, c) in &self.entries {
-            eprintln!("[dispatch_check] cart={} state={} (idle={}) battery={:.1} mission='{}'",
-                id, c.state, CartState::Idle as i32, c.battery_level, c.current_mission_id);
-        }
         self.entries.iter()
             .filter(|(_, c)| {
                 c.state == CartState::Idle as i32
