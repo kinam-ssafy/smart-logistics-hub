@@ -23,7 +23,7 @@ import requests
 
 # ── 기본값 ──────────────────────────────────────────
 DB_DSN = "host=localhost port=5432 dbname=fms user=fms password=***REDACTED***"
-FMS_URL = "http://localhost:8080"
+FMS_URL = "https://j14a604.p.ssafy.io"
 POLL_INTERVAL_SEC = 5
 
 
