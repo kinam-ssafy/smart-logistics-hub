@@ -2,7 +2,7 @@
 GiraffeBot Nav2 Launch File — Multi-Robot Support
 ==================================================
 robot_namespace 인자로 로봇별 Nav2 스택을 독립 실행.
-RewrittenYaml로 params 내 'robot_01'을 실제 네임스페이스로 치환.
+params 내 'robot_01' 문자열을 실제 네임스페이스로 단순 치환.
 
 사용법:
   # 단일 로봇 (기본)
@@ -16,6 +16,7 @@ RewrittenYaml로 params 내 'robot_01'을 실제 네임스페이스로 치환.
 """
 
 import os
+import tempfile
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
@@ -23,8 +24,42 @@ from launch.actions import (
 )
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
+from launch.substitution import Substitution
+from launch.launch_context import LaunchContext
 from launch_ros.actions import Node, PushRosNamespace
-from nav2_common.launch import RewrittenYaml
+
+
+class TextReplacedYaml(Substitution):
+    """YAML 파일을 파싱하지 않고 단순 텍스트 치환만 수행.
+
+    RewrittenYaml은 YAML을 파싱→재직렬화하면서 critics 등
+    중첩 구조를 망가뜨리므로, 단순 str.replace로 대체한다.
+    """
+
+    def __init__(self, source_file, replacements):
+        super().__init__()
+        self._source_file = source_file
+        self._replacements = replacements  # {old_str: LaunchConfiguration}
+
+    def describe(self):
+        return 'TextReplacedYaml({})'.format(self._source_file.describe())
+
+    def perform(self, context: LaunchContext):
+        # source_file이 Substitution이면 resolve
+        source_path = self._source_file.perform(context)
+        with open(source_path, 'r') as f:
+            content = f.read()
+
+        for old_str, new_sub in self._replacements.items():
+            new_str = new_sub.perform(context)
+            content = content.replace(old_str, new_str)
+
+        # 임시 파일에 저장 (Nav2 노드가 파일 경로로 읽음)
+        tmp = tempfile.NamedTemporaryFile(
+            mode='w', suffix='.yaml', prefix='nav2_params_', delete=False)
+        tmp.write(content)
+        tmp.close()
+        return tmp.name
 
 
 def generate_launch_description():
@@ -56,13 +91,11 @@ def generate_launch_description():
     robot_ns = LaunchConfiguration('robot_namespace')
     use_rviz = LaunchConfiguration('use_rviz')
 
-    # === RewrittenYaml: robot_01 → 실제 네임스페이스로 치환 ===
-    param_substitutions = {'robot_01': robot_ns}
-    rewritten_params = RewrittenYaml(
+    # === TextReplacedYaml: robot_01 → 실제 네임스페이스로 단순 텍스트 치환 ===
+    # RewrittenYaml은 YAML 파싱→재직렬화 시 critics 리스트 등을 망가뜨림
+    rewritten_params = TextReplacedYaml(
         source_file=params_file,
-        root_key='',
-        param_rewrites=param_substitutions,
-        convert_types=True,
+        replacements={'robot_01': robot_ns},
     )
 
     # === Lifecycle nodes ===
