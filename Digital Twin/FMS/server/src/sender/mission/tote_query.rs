@@ -33,6 +33,7 @@ pub async fn fetch_pick_targets(pool: &PgPool, lines: &[OrderLine]) -> Vec<PickT
              WHERE s.item_id = $2 \
                AND t.quantity > 0 \
                AND t.status = 'ON_SHELF' \
+               AND t.slot_index BETWEEN 2 AND 4 \
              ORDER BY t.slot_index, t.floor_level \
              LIMIT 1"
         )
