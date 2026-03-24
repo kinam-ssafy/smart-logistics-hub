@@ -41,20 +41,39 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_DIR="$(dirname "$SCRIPT_DIR")"
 
+# .env 환경변수 로드
+if [[ -f "$PACKAGE_DIR/.env" ]]; then
+    set -a
+    source "$PACKAGE_DIR/.env"
+    set +a
+    echo "  .env 로드 완료: $PACKAGE_DIR/.env"
+else
+    echo "WARNING: .env 파일이 없습니다 ($PACKAGE_DIR/.env)"
+fi
+
 # ROS2 환경 소싱
 source /opt/ros/humble/setup.bash
 source ~/ros2_ws/install/setup.bash 2>/dev/null || true
 
 PIDS=()
 
+CLEANING=false
 cleanup() {
+    if $CLEANING; then return; fi
+    CLEANING=true
     echo ""
     echo "=== 종료 중 ==="
+    # 추가 시그널 무시
+    trap '' SIGINT SIGTERM
+    # 모든 자식 프로세스에 SIGTERM 전송
     for pid in "${PIDS[@]}"; do
-        kill "$pid" 2>/dev/null
+        kill -TERM "$pid" 2>/dev/null
     done
-    # 자식 프로세스 그룹 전체 종료
-    kill 0 2>/dev/null
+    # 잠시 대기 후 남은 프로세스 강제 종료
+    sleep 2
+    for pid in "${PIDS[@]}"; do
+        kill -9 "$pid" 2>/dev/null
+    done
     wait 2>/dev/null
     echo "=== 전체 종료 완료 ==="
     exit 0
