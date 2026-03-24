@@ -45,6 +45,7 @@ class ToteAlignNode(Node):
         self.declare_parameter('pixel_threshold', 15)   # 수렴 판정 (px)
         self.declare_parameter('timeout_sec', 10.0)     # 정렬 타임아웃
         self.declare_parameter('settle_count', 3)       # N프레임 연속 수렴 시 완료
+        self.declare_parameter('target_offset_px', 0)   # slide 오프셋 보정 (양수=오른쪽)
 
         self.ns = self.get_parameter('robot_namespace').value
         self.kp = self.get_parameter('kp').value
@@ -52,6 +53,7 @@ class ToteAlignNode(Node):
         self.pixel_threshold = self.get_parameter('pixel_threshold').value
         self.timeout = self.get_parameter('timeout_sec').value
         self.settle_target = self.get_parameter('settle_count').value
+        self.target_offset_px = self.get_parameter('target_offset_px').value
 
         # ── State ──
         self.latest_image = None
@@ -108,98 +110,99 @@ class ToteAlignNode(Node):
 
     # =================================================================
     #  Marker Detection
-    #  토트의 마커 = QR 텍스처가 붙은 네모 (실제 QR 아님)
-    #  전략: 고대비 텍스처 영역(variance 높은 사각형)을 찾는다
+    #  토트 마커 = QR 텍스처 패치 (실제 QR 아님)
+    #  전략: 주변 토트 대비 채도가 떨어지는 영역 = 마커
+    #        (토트 = 유채색 단색, 마커 = 회색 텍스처)
+    #        → 색상 무관 (보라/빨강/파랑 등 어떤 토트든 동작)
     # =================================================================
 
     def _detect_markers(self, image):
         """마커 중앙점 리스트 반환: [(cx, cy), ...]"""
-        centers = []
         h, w = image.shape[:2]
-        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        hsv = cv2.cvtColor(image, cv2.COLOR_BGR2HSV)
+        sat = hsv[:, :, 1].astype(np.float32)
 
-        # ── 방법 1: Canny 엣지 → 사각형 contour ──
-        blurred = cv2.GaussianBlur(gray, (5, 5), 0)
-        edges = cv2.Canny(blurred, 30, 100)
+        # ── Step 1: 로컬 채도 대비 ──
+        # 주변 평균 채도 vs 실제 채도 → 차이가 큰 곳 = 마커
+        # (토트 표면은 채도 균일, 마커 패치만 채도 낮음)
+        sat_local = cv2.GaussianBlur(sat, (61, 61), 0)
+        sat_drop = sat_local - sat       # 양수 = 주변보다 채도 낮음
 
-        # 엣지를 약간 팽창시켜 끊긴 선을 연결
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3))
-        edges = cv2.dilate(edges, kernel, iterations=1)
+        # ── Step 2: 채도 드롭 마스크 ──
+        drop_thresh = 15
+        drop_mask = (sat_drop > drop_thresh).astype(np.uint8) * 255
 
+        # 배경/선반 제외: 원래 채도가 낮은 곳은 무시
+        # (토트 근처에서만 채도 드롭이 의미 있음)
+        tote_area = (sat > 40).astype(np.uint8) * 255
+        k_dilate = cv2.getStructuringElement(cv2.MORPH_RECT, (21, 21))
+        near_tote = cv2.dilate(tote_area, k_dilate, iterations=1)
+        drop_mask = cv2.bitwise_and(drop_mask, near_tote)
+
+        # ── Step 3: 모폴로지 → 패치를 하나의 blob으로 ──
+        k_close = cv2.getStructuringElement(cv2.MORPH_RECT, (11, 11))
+        drop_mask = cv2.morphologyEx(drop_mask, cv2.MORPH_CLOSE, k_close)
+        k_open = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
+        drop_mask = cv2.morphologyEx(drop_mask, cv2.MORPH_OPEN, k_open)
+
+        # ── Step 4: contour → 네모 필터링 ──
         contours, _ = cv2.findContours(
-            edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+            drop_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
 
         img_area = h * w
-        candidates = []
+        centers = []
 
         for cnt in contours:
             area = cv2.contourArea(cnt)
-            # 이미지 대비 0.5% ~ 20%
-            if area < img_area * 0.005 or area > img_area * 0.20:
+            if area < img_area * 0.001 or area > img_area * 0.08:
                 continue
 
-            peri = cv2.arcLength(cnt, True)
-            approx = cv2.approxPolyDP(cnt, 0.05 * peri, True)
+            x, y, bw, bh = cv2.boundingRect(cnt)
+            aspect = bw / bh if bh > 0 else 0
+            if not (0.4 < aspect < 2.5):
+                continue
 
-            # 4~6 꼭짓점 허용 (약간 울퉁불퉁해도 OK)
-            if 4 <= len(approx) <= 6:
-                x, y, bw, bh = cv2.boundingRect(approx)
-                aspect = bw / bh if bh > 0 else 0
-                if 0.5 < aspect < 2.0:
-                    # 내부 텍스처 확인: 마커 영역은 variance가 높음
-                    roi = gray[y:y+bh, x:x+bw]
-                    if roi.size > 0:
-                        variance = float(np.var(roi))
-                        candidates.append((x + bw/2.0, y + bh/2.0,
-                                           area, variance, (x, y, bw, bh)))
+            cx = x + bw / 2.0
+            cy = y + bh / 2.0
+            centers.append((cx, cy))
 
-        # ── 방법 2: 텍스처 기반 (variance 높은 영역 직접 탐색) ──
-        if not candidates:
-            # 슬라이딩 윈도우로 고대비 영역 탐색
-            step = 40
-            win = 60
-            for sy in range(0, h - win, step):
-                for sx in range(0, w - win, step):
-                    roi = gray[sy:sy+win, sx:sx+win]
-                    variance = float(np.var(roi))
-                    if variance > 1500:  # 고대비 텍스처
-                        candidates.append((sx + win/2.0, sy + win/2.0,
-                                           win*win, variance, (sx, sy, win, win)))
+            # 해당 영역의 채도 드롭 평균
+            roi_drop = sat_drop[y:y+bh, x:x+bw]
+            avg_drop = float(np.mean(roi_drop))
+            self.get_logger().info(
+                f'  marker: ({cx:.0f},{cy:.0f}) '
+                f'{bw}x{bh} aspect={aspect:.1f} sat_drop={avg_drop:.0f}')
 
-        # variance 높은 순으로 정렬 → 상위만 사용
-        candidates.sort(key=lambda c: c[3], reverse=True)
-
-        # 너무 가까운 중복 제거 (같은 마커를 여러 번 잡는 것 방지)
-        used = []
-        for (cx, cy, area, var, bbox) in candidates:
-            too_close = False
-            for (ux, uy) in used:
-                if math.hypot(cx - ux, cy - uy) < 30:
-                    too_close = True
-                    break
-            if not too_close:
-                centers.append((cx, cy))
-                used.append((cx, cy))
-                self.get_logger().info(
-                    f'  marker: center=({cx:.0f},{cy:.0f}) '
-                    f'area={area:.0f} variance={var:.0f} '
-                    f'bbox={bbox}')
-
-        # ── 디버그 이미지 저장 (첫 프레임만) ──
-        if not hasattr(self, '_debug_saved'):
-            self._debug_saved = True
-            debug = image.copy()
-            # 검출된 마커에 빨간 원
-            for (cx, cy) in centers:
-                cv2.circle(debug, (int(cx), int(cy)), 10, (0, 0, 255), 2)
-            # 화면 중앙에 초록 십자
-            cv2.line(debug, (w//2-20, h//2), (w//2+20, h//2), (0,255,0), 2)
-            cv2.line(debug, (w//2, h//2-20), (w//2, h//2+20), (0,255,0), 2)
-            path = '/tmp/tote_align_debug.jpg'
-            cv2.imwrite(path, debug)
-            self.get_logger().info(f'Debug image saved: {path}')
+        # ── 디버그 이미지 저장 ──
+        # 채도 드롭 맵을 시각화 (밝을수록 드롭 큼)
+        sat_drop_viz = np.clip(sat_drop * 3, 0, 255).astype(np.uint8)
+        self._save_debug(image, sat_drop_viz, drop_mask, centers, w, h)
 
         return centers
+
+    def _save_debug(self, image, mid_mask, final_mask, centers, w, h):
+        """디버그: 원본(마커+타겟) | 중간결과 | 최종마스크"""
+        debug = image.copy()
+        tx = int(w / 2.0 + self.target_offset_px)
+        ty = h // 2
+        for (cx, cy) in centers:
+            cv2.circle(debug, (int(cx), int(cy)), 12, (0, 0, 255), 3)
+        cv2.line(debug, (tx-25, ty), (tx+25, ty), (0, 255, 0), 2)
+        cv2.line(debug, (tx, ty-25), (tx, ty+25), (0, 255, 0), 2)
+        cv2.circle(debug, (w//2, h//2), 5, (255, 0, 0), -1)
+        cv2.putText(debug, f'{len(centers)} markers (offset={self.target_offset_px}px)',
+                    (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2)
+
+        mid_bgr = cv2.cvtColor(mid_mask, cv2.COLOR_GRAY2BGR)
+        final_bgr = cv2.cvtColor(final_mask, cv2.COLOR_GRAY2BGR)
+        combined = np.hstack([debug, mid_bgr, final_bgr])
+
+        # 원본 이미지도 따로 저장 (픽셀값 확인용)
+        cv2.imwrite('/tmp/tote_align_raw.jpg', image)
+
+        path = '/tmp/tote_align_debug.jpg'
+        cv2.imwrite(path, combined)
+        self.get_logger().info(f'Debug: {path}')
 
     def _nearest_to_center(self, centers, img_w, img_h):
         """화면 중앙에서 가장 가까운 마커 반환"""
@@ -286,7 +289,9 @@ class ToteAlignNode(Node):
             if target is None:
                 continue
 
-            error_x = target[0] - w / 2.0
+            # slide 오프셋 반영: 타겟 = 이미지 중앙 + offset
+            target_x = w / 2.0 + self.target_offset_px
+            error_x = target[0] - target_x
 
             self.get_logger().info(
                 f'error_x={error_x:+.1f}px  '
