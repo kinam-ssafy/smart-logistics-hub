@@ -41,11 +41,11 @@ class ToteAlignNode(Node):
         # ── Parameters ──
         self.declare_parameter('robot_namespace', 'robot_01')
         self.declare_parameter('kp', 0.002)            # pixel → m/s 변환 게인
-        self.declare_parameter('max_speed', 0.08)       # 미세 이동 최대 속도 (m/s)
+        self.declare_parameter('max_speed', 0.12)       # 미세 이동 최대 속도 (m/s)
         self.declare_parameter('pixel_threshold', 15)   # 수렴 판정 (px)
         self.declare_parameter('timeout_sec', 10.0)     # 정렬 타임아웃
         self.declare_parameter('settle_count', 3)       # N프레임 연속 수렴 시 완료
-        self.declare_parameter('target_offset_px', 0)   # slide 오프셋 보정 (양수=오른쪽)
+        self.declare_parameter('target_offset_px', 140)   # slide 오프셋 보정 (양수=오른쪽)
 
         self.ns = self.get_parameter('robot_namespace').value
         self.kp = self.get_parameter('kp').value
@@ -216,6 +216,16 @@ class ToteAlignNode(Node):
                 best = pt
         return best
 
+    def _nearest_to_point(self, centers, prev_pt):
+        """이전 타겟 위치에서 가장 가까운 마커 반환 (추적)"""
+        best, best_d = None, float('inf')
+        for pt in centers:
+            d = math.hypot(pt[0] - prev_pt[0], pt[1] - prev_pt[1])
+            if d < best_d:
+                best_d = d
+                best = pt
+        return best
+
     # =================================================================
     #  Service handler
     # =================================================================
@@ -261,6 +271,7 @@ class ToteAlignNode(Node):
 
         # 2. 서보 루프
         settle = 0
+        locked_target = None   # 첫 프레임에서 잡은 타겟 위치 (이후 추적용)
         t_start = time.time()
 
         while time.time() - t_start < self.timeout:
@@ -284,8 +295,16 @@ class ToteAlignNode(Node):
                 time.sleep(0.1)
                 continue
 
-            # 화면 중앙 nearest
-            target = self._nearest_to_center(centers, w, h)
+            # 첫 프레임: 화면 중앙 nearest → 타겟 락온
+            # 이후: 이전 타겟 위치에 가장 가까운 마커 추적
+            if locked_target is None:
+                target = self._nearest_to_center(centers, w, h)
+                locked_target = target
+                self.get_logger().info(
+                    f'Target locked at ({target[0]:.0f}, {target[1]:.0f})')
+            else:
+                target = self._nearest_to_point(centers, locked_target)
+                locked_target = target   # 추적 위치 갱신
             if target is None:
                 continue
 
