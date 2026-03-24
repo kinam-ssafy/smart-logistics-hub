@@ -131,10 +131,14 @@ controller_server:
       trans_stopped_velocity: 0.15
       short_circuit_trajectory_evaluation: true
       stateful: true
-      critics: ["Oscillation", "BaseObstacle", "PathDist", "GoalDist"]  # [v3] 옴니: PathAlign도 제거 (방향 무관 이동)
-      BaseObstacle.scale: 0.04        # [v2] 장애물 가중치 증가 (격자 내 민감 감지)
-      PathDist.scale: 32.0            # [v5] 경로 추종 완화 (64→32) → 속도 여유 확보
-      GoalDist.scale: 32.0            # [v5] 목표 접근 동기 강화 (24→32)
+      critics:
+        - "Oscillation"
+        - "BaseObstacle"
+        - "PathDist"
+        - "GoalDist"
+      BaseObstacle.scale: 0.04
+      PathDist.scale: 32.0
+      GoalDist.scale: 32.0
 
 # --- Planner Server ---
 # [v2] 격자 1칸이므로 글로벌 플래너는 경량 검증 역할
