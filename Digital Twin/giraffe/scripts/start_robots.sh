@@ -10,6 +10,7 @@
 # 실행 순서:
 #   1. ROS-TCP-Endpoint (Unity ↔ ROS2 브릿지, 1개)
 #   2. Nav2 스택 (로봇별 네임스페이스, robot_01 ~ robot_N)
+#   2.5. AMCL 초기 위치 설정 (로봇별 충전 구역 좌표)
 #   3. giraffe_robot (FMS gRPC 연동, cart_id 1 ~ N)
 #
 # 네임스페이스 형식: robot_01, robot_02, ... robot_50
@@ -121,15 +122,27 @@ for i in $(seq 1 $N); do
 done
 
 # -----------------------------------------------------------------
+# 2.5. AMCL 초기 위치 설정 (충전 구역 좌표)
+# -----------------------------------------------------------------
+echo ""
+echo "[2.5/3] AMCL 초기 위치 설정 ($N 대)..."
+echo "  Nav2 활성화 대기 (10초)..."
+sleep 10
+
+for i in $(seq 1 $N); do
+    NS=$(printf 'robot_%02d' $i)
+    echo "  initial_pose [$NS] cart_id=$i 설정 중..."
+    ros2 run giraffe_nav2 initial_pose_setter -- --ns $NS --cart-id $i &
+    wait $!
+done
+echo "  초기 위치 설정 완료"
+
+# -----------------------------------------------------------------
 # 3. giraffe_robot (FMS gRPC 연동)
 # -----------------------------------------------------------------
 if [[ "$NAV2_ONLY" == "false" ]]; then
     echo ""
     echo "[3/3] giraffe_robot 시작 ($N 대)..."
-
-    # Nav2가 모두 active 될 때까지 대기
-    echo "  Nav2 활성화 대기 (10초)..."
-    sleep 10
 
     for i in $(seq 1 $N); do
         NS=$(printf 'robot_%02d' $i)
