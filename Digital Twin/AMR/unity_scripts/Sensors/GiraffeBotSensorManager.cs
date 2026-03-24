@@ -76,8 +76,11 @@ namespace GiraffeBot.Sensors
 
         private void ConfigureROS2()
         {
-            ROSConnection.GetOrCreateInstance().RosIPAddress = rosIPAddress;
-            ROSConnection.GetOrCreateInstance().RosPort = rosPort;
+            // ROSConnection은 시뮬레이터 UI에서 Connect 시 이미 설정됨
+            // 여기서 IP/Port를 다시 설정하면 재연결이 트리거되어 기존 연결이 끊어짐
+            // 기존 연결을 그대로 사용하고, 인스턴스만 캐싱
+            var conn = ROSConnection.GetOrCreateInstance();
+            Debug.Log($"[{robotNamespace}] Using existing ROSConnection ({conn.RosIPAddress}:{conn.RosPort})");
         }
 
         /// <summary>
