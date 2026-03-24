@@ -1,5 +1,7 @@
 import rclpy
 from rclpy.node import Node
+from rclpy.callback_groups import ReentrantCallbackGroup
+from rclpy.executors import MultiThreadedExecutor
 
 from giraffe_robot.config import RobotConfig
 from giraffe_robot.state import RobotState
@@ -26,9 +28,14 @@ class GiraffeRobot(Node):
         self._handler = CommandHandler(self._state, self._mission_state, self.get_logger())
         self._grpc    = GrpcConnection(GrpcConfig.from_env(), self._handler.on_command, self.get_logger())
 
+        # 서비스 콜용 콜백 그룹 (블로킹 서비스 호출이 타이머를 막지 않도록)
+        self._srv_cb_group = ReentrantCallbackGroup()
+
         # ROS2 구독/Nav2 연동
         self._odom_sub  = OdomSubscriber(self, self._state)
-        self._navigator = Navigator(self, self._state, self._mission_state, self._handler.reporter)
+        self._navigator = Navigator(
+            self, self._state, self._mission_state,
+            self._handler.reporter, self._srv_cb_group)
 
         self.create_timer(0.1, self._send_status)
         self.create_timer(3.0, self._log_state)   # 3초마다 상태 요약 출력
@@ -65,8 +72,10 @@ class GiraffeRobot(Node):
 def main(args=None):
     rclpy.init(args=args)
     node = GiraffeRobot()
+    executor = MultiThreadedExecutor(num_threads=4)
+    executor.add_node(node)
     try:
-        rclpy.spin(node)
+        executor.spin()
     except KeyboardInterrupt:
         pass
     finally:
