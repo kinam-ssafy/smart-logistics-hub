@@ -5,6 +5,7 @@ use super::order_query::OrderLine;
 #[derive(sqlx::FromRow)]
 pub struct PickTarget {
     pub line_id: i32,
+    pub item_name: String,
     pub tote_id: i32,
     pub barcode: String,
     pub floor_level: i32,
@@ -21,10 +22,12 @@ pub async fn fetch_pick_targets(pool: &PgPool, lines: &[OrderLine]) -> Vec<PickT
     for line in lines {
         let row = sqlx::query_as::<_, PickTarget>(
             "SELECT $1::int AS line_id, \
+                    i.name AS item_name, \
                     t.tote_id, t.barcode, t.floor_level, \
                     w.ros_x, w.ros_y \
              FROM totes t \
              JOIN shelves s ON t.shelf_id = s.shelf_id \
+             JOIN items i ON s.item_id = i.item_id \
              JOIN shelf_slot_waypoints w ON t.shelf_id = w.shelf_id \
                                         AND t.slot_index = w.slot_index \
              WHERE s.item_id = $2 \
