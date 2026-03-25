@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import type { BotState } from '@/components/scene/objects/GiraffeBot'
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -99,13 +99,22 @@ interface WsMessage {
 }
 
 export function useRobotWebSocket(wsUrl?: string) {
+  // LIVE 모드(WS URL 있음): 빈 맵으로 시작 → 실제 접속한 로봇만 표시
+  // DEMO 모드(WS URL 없음): DEFAULT_ROBOTS 28대로 시작
   const [robots, setRobots] = useState<Map<number, RobotData>>(
-    () => new Map(DEFAULT_ROBOTS.map((r) => [r.id, r])),
+    () => wsUrl ? new Map() : new Map(DEFAULT_ROBOTS.map((r) => [r.id, r])),
   )
   const [connected, setConnected] = useState(false)
 
+  // 수신 메시지를 버퍼링 — cart_id별 최신 값만 유지
+  const pendingRef = useRef<Map<number, CartStatusData>>(new Map())
+
   useEffect(() => {
     if (!wsUrl) return
+
+    // WS URL이 생기면 기존 demo 데이터를 비우고 실제 로봇만 표시
+    setRobots(new Map())
+    pendingRef.current.clear()
 
     let ws: WebSocket
     let retryTimer: ReturnType<typeof setTimeout>
@@ -122,32 +131,51 @@ export function useRobotWebSocket(wsUrl?: string) {
         try {
           const msg: WsMessage = JSON.parse(evt.data as string)
           if (msg.type !== 'cart_status' || !msg.data) return
-          const d = msg.data
-          setRobots((prev) => {
-            const next = new Map(prev)
-            const cur  = next.get(d.cart_id) ?? DEFAULT_ROBOTS.find((r) => r.id === d.cart_id)
-            if (!cur) return prev
-            const newState = d.state ?? cur.state
-            next.set(d.cart_id, {
-              ...cur,
-              ...(d.x                      !== undefined && { x:                  d.x }),
-              ...(d.y                      !== undefined && { z:                  d.y }),
-              ...(d.yaw                    !== undefined && { yaw:                d.yaw }),
-              ...(d.state                  !== undefined && { state:              d.state, liftRatio: inferLiftRatio(newState) }),
-              ...(d.battery_level          !== undefined && { battery:            d.battery_level }),
-              ...(d.current_mission_id     !== undefined && { currentMissionId:   d.current_mission_id }),
-              ...(d.last_action_result     !== undefined && { lastActionResult:   d.last_action_result }),
-              ...(d.last_processed_node_id !== undefined && { lastProcessedNodeId: d.last_processed_node_id }),
-            })
-            return next
-          })
+          // React setState 대신 ref에 누적 — 같은 cart_id는 최신 값으로 덮어씀
+          pendingRef.current.set(msg.data.cart_id, msg.data)
         } catch { /* ignore */ }
       }
     }
 
     connect()
+
+    // 100ms마다 버퍼 일괄 flush — React 재조정 횟수를 최대 10회/s로 제한
+    const flushTimer = setInterval(() => {
+      if (pendingRef.current.size === 0) return
+      const batch = new Map(pendingRef.current)
+      pendingRef.current.clear()
+
+      setRobots((prev) => {
+        const next = new Map(prev)
+        for (const [, d] of batch) {
+          const cur: RobotData = next.get(d.cart_id)
+            ?? DEFAULT_ROBOTS.find((r) => r.id === d.cart_id)
+            ?? { id: d.cart_id, x: 0, z: 0, yaw: 0, state: 'CART_STATE_IDLE',
+                 battery: 100, liftRatio: 0, currentMissionId: null,
+                 lastActionResult: null, lastProcessedNodeId: null }
+          const newState = d.state ?? cur.state
+          next.set(d.cart_id, {
+            ...cur,
+            // ROS 좌표 → Three.js 표시 좌표 변환
+            // display_x = ros_y + 85.772614
+            // display_z = ros_x + 43.149
+            ...(d.y                      !== undefined && { x:                   d.y + 85.772614 }),
+            ...(d.x                      !== undefined && { z:                   d.x + 43.149 }),
+            ...(d.yaw                    !== undefined && { yaw:                 d.yaw }),
+            ...(d.state                  !== undefined && { state:               d.state, liftRatio: inferLiftRatio(newState) }),
+            ...(d.battery_level          !== undefined && { battery:             d.battery_level }),
+            ...(d.current_mission_id     !== undefined && { currentMissionId:    d.current_mission_id }),
+            ...(d.last_action_result     !== undefined && { lastActionResult:    d.last_action_result }),
+            ...(d.last_processed_node_id !== undefined && { lastProcessedNodeId: d.last_processed_node_id }),
+          })
+        }
+        return next
+      })
+    }, 100)
+
     return () => {
       clearTimeout(retryTimer)
+      clearInterval(flushTimer)
       ws?.close()
     }
   }, [wsUrl])
