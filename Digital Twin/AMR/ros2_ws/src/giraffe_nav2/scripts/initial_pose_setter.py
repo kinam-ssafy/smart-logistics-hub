@@ -23,6 +23,7 @@ AMCL에 초기 위치를 설정하는 유틸리티.
 import rclpy
 from rclpy.node import Node
 from geometry_msgs.msg import PoseWithCovarianceStamped
+from lifecycle_msgs.srv import GetState
 
 import argparse
 import math
@@ -65,9 +66,39 @@ class InitialPoseSetter(Node):
         self.x = x
         self.y = y
         self.yaw = yaw
+        self._ns = namespace
         self._topic = topic
 
+    def wait_for_amcl_active(self, timeout=60.0):
+        """AMCL이 active 상태가 될 때까지 대기한다."""
+        srv_name = f'/{self._ns}/amcl/get_state' if self._ns else '/amcl/get_state'
+        cli = self.create_client(GetState, srv_name)
+
+        self.get_logger().info(f'AMCL active 대기 중... (서비스: {srv_name})')
+        if not cli.wait_for_service(timeout_sec=timeout):
+            self.get_logger().warn(f'AMCL get_state 서비스 {timeout}초 내 미발견, 그대로 발행 시도')
+            return False
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            req = GetState.Request()
+            future = cli.call_async(req)
+            rclpy.spin_until_future_complete(self, future, timeout_sec=5.0)
+            if future.result() is not None:
+                state = future.result().current_state
+                # lifecycle state 3 = active
+                if state.id == 3:
+                    self.get_logger().info(f'AMCL active 확인 (state={state.label})')
+                    return True
+                self.get_logger().info(f'AMCL 상태: {state.label} (id={state.id}), active 대기...')
+            time.sleep(1.0)
+
+        self.get_logger().warn(f'AMCL {timeout}초 내 active 안 됨, 그대로 발행 시도')
+        return False
+
     def publish_pose(self):
+        self.wait_for_amcl_active()
+
         msg = PoseWithCovarianceStamped()
         msg.header.frame_id = 'map'
         msg.header.stamp = self.get_clock().now().to_msg()
