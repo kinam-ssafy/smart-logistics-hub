@@ -1,7 +1,7 @@
 'use client'
 
-import { useMemo, useRef, useCallback } from 'react'
-import { Canvas, useThree } from '@react-three/fiber'
+import { useMemo } from 'react'
+import { Canvas } from '@react-three/fiber'
 import { MapControls, Text, Line } from '@react-three/drei'
 import * as THREE from 'three'
 import Link from 'next/link'
@@ -164,13 +164,14 @@ const SHELVES: Array<{ x: number; z: number; cat: string }> = [
 // ─────────────────────────────────────────────────────────────────────────────
 // 구역 정의 (FMSDashboard.tsx ZONE_OFFSET_X=63.0, ZONE_OFFSET_Z=108.471 적용 값)
 // ─────────────────────────────────────────────────────────────────────────────
-const ZONE_CHARGING  = { cx:  62.01, cz:  65.72, w: 40, d: 24, color: '#0891B2', label: '충전 구역' }
-const ZONE_EXPORT    = { cx:  89.24, cz: -40.02, w: 10, d: 24, color: '#059669', label: '반출 구역' }
+// 흰 배경용 구역 색상 (fill은 파스텔, border/label은 진한 색)
+const ZONE_CHARGING  = { cx:  62.01, cz:  65.72, w: 40, d: 24, fill: '#BAE6FD', border: '#0284C7', label: '충전 구역' }
+const ZONE_EXPORT    = { cx:  89.24, cz: -40.02, w: 10, d: 24, fill: '#BBF7D0', border: '#16A34A', label: '반출 구역' }
 const ZONES_ERROR = [
-  { cx: -39.40, cz: -20.66, w: 6, d: 6, color: '#DC2626', label: '오류' },
-  { cx:  38.60, cz: -20.66, w: 6, d: 6, color: '#DC2626', label: '' },
-  { cx: -39.40, cz:  16.84, w: 6, d: 6, color: '#DC2626', label: '' },
-  { cx:  38.35, cz:  16.84, w: 6, d: 6, color: '#DC2626', label: '' },
+  { cx: -39.40, cz: -20.66, w: 6, d: 6, fill: '#FECACA', border: '#DC2626', label: '오류' },
+  { cx:  38.60, cz: -20.66, w: 6, d: 6, fill: '#FECACA', border: '#DC2626', label: '' },
+  { cx: -39.40, cz:  16.84, w: 6, d: 6, fill: '#FECACA', border: '#DC2626', label: '' },
+  { cx:  38.35, cz:  16.84, w: 6, d: 6, fill: '#FECACA', border: '#DC2626', label: '' },
 ]
 const ZONES_PICK = [
   { cx: -52.75, cz: -47.37, w: 14, d: 6 }, { cx: -72.75, cz: -47.37, w: 14, d: 6 },
@@ -183,87 +184,106 @@ const ZONES_PICK = [
 ]
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 씬 컴포넌트
+// 씬 컴포넌트 — 흰 배경 + 조명/그림자 기반 3D 입체감
 // ─────────────────────────────────────────────────────────────────────────────
 
+// 외부 바닥 (흰색, 그림자 받기)
 function Floor() {
   return (
-    <mesh rotation-x={-Math.PI / 2} position={[0, -0.02, 0]} receiveShadow>
-      <planeGeometry args={[700, 700]} />
-      <meshBasicMaterial color="#060C18" />
+    <mesh rotation-x={-Math.PI / 2} position={[0, -0.01, 0]} receiveShadow>
+      <planeGeometry args={[800, 800]} />
+      <meshStandardMaterial color="#F0F4F8" roughness={0.9} metalness={0} />
     </mesh>
   )
 }
 
-function GridLines() {
-  const geo = useMemo(() => {
-    const pts: THREE.Vector3[] = []
-    const step = 10
-    const ext  = 200
-    for (let x = -ext; x <= ext; x += step) {
-      pts.push(new THREE.Vector3(x, 0, -ext), new THREE.Vector3(x, 0, ext))
-    }
-    for (let z = -ext; z <= ext; z += step) {
-      pts.push(new THREE.Vector3(-ext, 0, z), new THREE.Vector3(ext, 0, z))
-    }
-    return new THREE.BufferGeometry().setFromPoints(pts)
-  }, [])
-  return (
-    <lineSegments geometry={geo} position={[0, 0.001, 0]}>
-      <lineBasicMaterial color="#0E1E38" />
-    </lineSegments>
-  )
-}
-
+// 공장 내부 바닥 슬래브 (높이 0.15, 그림자 받기)
 function FactoryFloor() {
-  // 공장 본체 W=160, D=84 — 약간 밝은 배경
   return (
-    <mesh rotation-x={-Math.PI / 2} position={[0, 0.003, 0]}>
-      <planeGeometry args={[160, 84]} />
-      <meshBasicMaterial color="#0A1628" />
+    <mesh position={[0, 0.075, 0]} receiveShadow castShadow>
+      <boxGeometry args={[160, 0.15, 84]} />
+      <meshStandardMaterial color="#FFFFFF" roughness={0.85} metalness={0.02} />
     </mesh>
   )
 }
 
-// 사각형 테두리 (wireframe box 대신 LineLoop)
-function RectOutline({ cx, cz, w, d, color, y = 0.05, lineWidth = 1 }: {
-  cx: number; cz: number; w: number; d: number
-  color: string; y?: number; lineWidth?: number
-}) {
-  const hw = w / 2, hd = d / 2
-  const pts: [number, number, number][] = [
-    [cx - hw, y, cz - hd],
-    [cx + hw, y, cz - hd],
-    [cx + hw, y, cz + hd],
-    [cx - hw, y, cz + hd],
-    [cx - hw, y, cz - hd],
-  ]
-  return <Line points={pts} color={color} lineWidth={lineWidth} />
+// 10m 격자 (공장 바닥 위)
+function GridLayer() {
+  return (
+    // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+    // @ts-ignore
+    <gridHelper
+      args={[400, 40, '#CBD5E1', '#E8EDF2']}
+      position={[0, 0.16, 0]}
+      rotation-y={0}
+    />
+  )
 }
 
-// 구역 fills + 테두리 + 라벨
-function ZoneRect({ cx, cz, w, d, color, label, opacity = 0.14, y = 0.01 }: {
+// 공장 외벽 (얇은 낮은 박스 4개, 그림자 캐스팅)
+function FactoryWalls() {
+  const mat = useMemo(
+    () => new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.8, metalness: 0 }),
+    [],
+  )
+  const H = 2.2, T = 0.5
+  const walls: Array<[number, number, number, number, number, number]> = [
+    // [px, py, pz, rx, ry, rz]  width×height×depth baked below
+    [    0, H / 2 + 0.15, -42,  0, 0, 0],   // 북벽
+    [    0, H / 2 + 0.15,  42,  0, 0, 0],   // 남벽
+    [  -80, H / 2 + 0.15,   0,  0, Math.PI / 2, 0], // 서벽
+    [   80, H / 2 + 0.15,   0,  0, Math.PI / 2, 0], // 동벽
+  ]
+  const sizes: [number, number, number][] = [
+    [160, H, T], [160, H, T], [84 + T, H, T], [84 + T, H, T],
+  ]
+  return (
+    <>
+      {walls.map(([px, py, pz, rx, ry, rz], i) => (
+        <mesh key={i} position={[px, py, pz]} rotation={[rx, ry, rz]} castShadow receiveShadow>
+          <boxGeometry args={sizes[i]} />
+          <primitive object={mat} attach="material" />
+        </mesh>
+      ))}
+    </>
+  )
+}
+
+// 구역 플랫폼 — 높이 있는 슬래브 + 상단 색칠 + 라벨
+function ZonePlatform({ cx, cz, w, d, fill, border, label }: {
   cx: number; cz: number; w: number; d: number
-  color: string; label?: string; opacity?: number; y?: number
+  fill: string; border: string; label?: string
 }) {
+  const H = 0.35
+  const hw = w / 2, hd = d / 2
+  const outline: [number, number, number][] = [
+    [cx - hw, H + 0.155, cz - hd],
+    [cx + hw, H + 0.155, cz - hd],
+    [cx + hw, H + 0.155, cz + hd],
+    [cx - hw, H + 0.155, cz + hd],
+    [cx - hw, H + 0.155, cz - hd],
+  ]
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2} position={[cx, y, cz]}>
-        <planeGeometry args={[w, d]} />
-        <meshBasicMaterial color={color} transparent opacity={opacity} depthWrite={false} />
+      {/* 슬래브 */}
+      <mesh position={[cx, H / 2 + 0.15, cz]} castShadow receiveShadow>
+        <boxGeometry args={[w, H, d]} />
+        <meshStandardMaterial color={fill} roughness={0.75} metalness={0.05}
+          transparent opacity={0.65} />
       </mesh>
-      <RectOutline cx={cx} cz={cz} w={w} d={d} color={color} y={y + 0.005} lineWidth={1.5} />
+      {/* 상단 테두리 라인 */}
+      <Line points={outline} color={border} lineWidth={2} />
+      {/* 라벨 */}
       {label && (
         <Text
-          position={[cx, y + 0.1, cz]}
+          position={[cx, H + 0.16 + 0.12, cz]}
           rotation-x={-Math.PI / 2}
-          fontSize={3.2}
-          color={color}
+          fontSize={3.0}
+          color={border}
           anchorX="center"
           anchorY="middle"
-          outlineWidth={0.3}
-          outlineColor="#000000"
-          fillOpacity={0.95}
+          outlineWidth={0.25}
+          outlineColor="#FFFFFF"
         >
           {label}
         </Text>
@@ -272,94 +292,74 @@ function ZoneRect({ cx, cz, w, d, color, label, opacity = 0.14, y = 0.01 }: {
   )
 }
 
-// 피킹 스테이션 (라벨 없음, 얇은 amber 사각형)
+// 피킹 스테이션
 function PickStations() {
   return (
     <>
       {ZONES_PICK.map((p, i) => (
-        <ZoneRect key={i} cx={p.cx} cz={p.cz} w={p.w} d={p.d}
-          color="#D97706" opacity={0.12}
+        <ZonePlatform key={i} cx={p.cx} cz={p.cz} w={p.w} d={p.d}
+          fill="#FEF9C3" border="#CA8A04"
           label={i === 0 ? '피킹 스테이션' : undefined}
-          y={0.01}
         />
       ))}
     </>
   )
 }
 
-// 선반 — 카테고리별 InstancedMesh
+// 선반 — 카테고리별 InstancedMesh (높이 3.2m, 그림자 캐스팅)
+const SHELF_H = 3.2
+
 function ShelvesLayer() {
-  // 카테고리별로 그룹화
-  const byCategory = useMemo(() => {
-    const map: Record<string, typeof SHELVES> = {}
+  const meshes = useMemo(() => {
+    const byCategory: Record<string, typeof SHELVES> = {}
     for (const s of SHELVES) {
-      if (!map[s.cat]) map[s.cat] = []
-      map[s.cat].push(s)
+      if (!byCategory[s.cat]) byCategory[s.cat] = []
+      byCategory[s.cat].push(s)
     }
-    return map
+    const geo   = new THREE.BoxGeometry(6.8, SHELF_H, 2.0)
+    const dummy = new THREE.Object3D()
+    return Object.entries(byCategory).map(([cat, items]) => {
+      const mat  = new THREE.MeshStandardMaterial({
+        color:     CAT_COLORS[cat] ?? '#888',
+        roughness: 0.55,
+        metalness: 0.08,
+      })
+      const mesh = new THREE.InstancedMesh(geo, mat, items.length)
+      mesh.castShadow    = true
+      mesh.receiveShadow = true
+      items.forEach((s, i) => {
+        dummy.position.set(s.x, SHELF_H / 2 + 0.15, s.z)
+        dummy.updateMatrix()
+        mesh.setMatrixAt(i, dummy.matrix)
+      })
+      mesh.instanceMatrix.needsUpdate = true
+      return { cat, mesh }
+    })
   }, [])
 
-  const shelfGeo = useMemo(() => new THREE.BoxGeometry(6.8, 0.25, 2.0), [])
-
   return (
     <>
-      {Object.entries(byCategory).map(([cat, items]) => {
-        const color = CAT_COLORS[cat] ?? '#888'
-        const mesh = new THREE.InstancedMesh(shelfGeo, new THREE.MeshBasicMaterial({ color }), items.length)
-        const dummy = new THREE.Object3D()
-        items.forEach((s, i) => {
-          dummy.position.set(s.x, 0.14, s.z)
-          dummy.updateMatrix()
-          mesh.setMatrixAt(i, dummy.matrix)
-        })
-        mesh.instanceMatrix.needsUpdate = true
-        return <primitive key={cat} object={mesh} />
-      })}
+      {meshes.map(({ cat, mesh }) => (
+        <primitive key={cat} object={mesh} />
+      ))}
     </>
   )
 }
 
-// 공장 외벽 경계 (OB: W=230, N=-65, S=90, L=-115, R=115)
-function Boundaries() {
-  return (
-    <>
-      {/* 내부 공장 건물 */}
-      <RectOutline cx={0} cz={0} w={160} d={84} color="#334155" y={0.06} lineWidth={1.5} />
-      {/* 외부 전체 구역 */}
-      <RectOutline cx={0} cz={12.5} w={230} d={155} color="#1E3A5F" y={0.06} lineWidth={1} />
-    </>
-  )
-}
-
-// 중심 십자선
-function CenterCross() {
-  return (
-    <>
-      <Line points={[[-8, 0.08, 0], [8, 0.08, 0]]} color="#3B82F6" lineWidth={1.5} />
-      <Line points={[[0, 0.08, -8], [0, 0.08, 8]]} color="#3B82F6" lineWidth={1.5} />
-      <Text position={[0, 0.1, 0]} rotation-x={-Math.PI / 2}
-        fontSize={2.5} color="#3B82F6" anchorX="center" anchorY="middle"
-        outlineWidth={0.3} outlineColor="#000">
-        0,0
-      </Text>
-    </>
-  )
-}
-
-// 나침반 방향 표시 (씬 내부, 상단 -Z = 북쪽)
+// 나침반
 function Compass() {
-  const dirs: Array<{ label: string; x: number; z: number }> = [
-    { label: 'N', x:   0, z: -48 },
-    { label: 'S', x:   0, z:  96 },
-    { label: 'W', x: -88, z:   0 },
-    { label: 'E', x:  88, z:   0 },
+  const dirs = [
+    { label: 'N', x:   0, z: -50 },
+    { label: 'S', x:   0, z:  98 },
+    { label: 'W', x: -90, z:   0 },
+    { label: 'E', x:  90, z:   0 },
   ]
   return (
     <>
       {dirs.map(({ label, x, z }) => (
-        <Text key={label} position={[x, 0.1, z]} rotation-x={-Math.PI / 2}
-          fontSize={4} color="#475569" anchorX="center" anchorY="middle"
-          outlineWidth={0.5} outlineColor="#000">
+        <Text key={label} position={[x, 0.2, z]} rotation-x={-Math.PI / 2}
+          fontSize={4.5} color="#94A3B8" anchorX="center" anchorY="middle"
+          outlineWidth={0.6} outlineColor="#FFFFFF">
           {label}
         </Text>
       ))}
@@ -371,37 +371,51 @@ function Compass() {
 function Scene() {
   return (
     <>
-      <Floor />
-      <GridLines />
-      <FactoryFloor />
-      <Compass />
-      <Boundaries />
+      {/* 조명 — 주변광 + 사이드 방향광(그림자) */}
+      <ambientLight intensity={1.1} />
+      <directionalLight
+        position={[90, 180, 60]}
+        intensity={1.4}
+        castShadow
+        shadow-mapSize-width={2048}
+        shadow-mapSize-height={2048}
+        shadow-camera-left={-150}
+        shadow-camera-right={150}
+        shadow-camera-top={100}
+        shadow-camera-bottom={-80}
+        shadow-camera-near={1}
+        shadow-camera-far={600}
+        shadow-bias={-0.001}
+      />
+      {/* 약한 보조 역광 (선반 측면 채우기) */}
+      <directionalLight position={[-60, 80, -40]} intensity={0.35} />
 
-      {/* 충전 구역 */}
-      <ZoneRect {...ZONE_CHARGING} opacity={0.18} />
-      {/* 반출 구역 */}
-      <ZoneRect {...ZONE_EXPORT} opacity={0.18} />
-      {/* 오류 구역 */}
-      {ZONES_ERROR.map((z, i) => <ZoneRect key={i} {...z} opacity={0.16} />)}
-      {/* 피킹 스테이션 */}
+      <Floor />
+      <FactoryFloor />
+      <GridLayer />
+      <FactoryWalls />
+      <Compass />
+
+      {/* 구역 플랫폼 */}
+      <ZonePlatform {...ZONE_CHARGING} />
+      <ZonePlatform {...ZONE_EXPORT} />
+      {ZONES_ERROR.map((z, i) => <ZonePlatform key={i} {...z} />)}
       <PickStations />
 
-      {/* 선반 (InstancedMesh) */}
+      {/* 선반 */}
       <ShelvesLayer />
-
-      <CenterCross />
     </>
   )
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// HUD
+// HUD — 흰 배경 테마
 // ─────────────────────────────────────────────────────────────────────────────
 const ZONE_LEGEND = [
-  { color: '#0891B2', label: '충전 구역' },
-  { color: '#D97706', label: '피킹 스테이션' },
-  { color: '#059669', label: '반출 구역' },
-  { color: '#DC2626', label: '오류 처리 구역' },
+  { fill: '#BAE6FD', border: '#0284C7', label: '충전 구역' },
+  { fill: '#FEF9C3', border: '#CA8A04', label: '피킹 스테이션' },
+  { fill: '#BBF7D0', border: '#16A34A', label: '반출 구역' },
+  { fill: '#FECACA', border: '#DC2626', label: '오류 처리 구역' },
 ]
 
 function HUD() {
@@ -409,27 +423,29 @@ function HUD() {
     <>
       {/* 상단 좌측 — 타이틀 */}
       <div className="absolute top-4 left-4 z-10">
-        <div className="bg-slate-900/85 backdrop-blur border border-slate-700/60 rounded-xl px-4 py-3 shadow-2xl">
-          <div className="flex items-center gap-2.5 mb-1">
-            <span className="w-2 h-2 rounded-full bg-sky-400 animate-pulse" />
-            <span className="text-[10px] font-mono tracking-[0.2em] text-sky-400 uppercase">Top View</span>
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-lg">
+          <div className="flex items-center gap-2 mb-1">
+            <span className="w-2 h-2 rounded-full bg-blue-500" />
+            <span className="text-[10px] font-semibold tracking-widest text-blue-500 uppercase">Top View</span>
           </div>
-          <h1 className="text-sm font-bold text-white leading-none">창고 레이아웃</h1>
-          <p className="text-[11px] text-slate-400 mt-0.5">선반 256개 · 격자 10m</p>
+          <h1 className="text-sm font-bold text-slate-800 leading-none">창고 레이아웃</h1>
+          <p className="text-[11px] text-slate-400 mt-0.5">선반 256개 · 격자 10m · 그림자 ON</p>
         </div>
       </div>
 
       {/* 상단 우측 — 조작 안내 */}
       <div className="absolute top-4 right-4 z-10">
-        <div className="bg-slate-900/75 backdrop-blur border border-slate-700/50 rounded-xl px-3 py-2.5 text-[11px] text-slate-400 space-y-1">
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">드래그</span><span className="text-slate-300">이동</span>
+        <div className="bg-white border border-slate-200 rounded-2xl px-3.5 py-2.5 shadow-lg text-[11px] space-y-1">
+          <div className="flex items-center gap-2.5">
+            <span className="text-slate-400 w-10">드래그</span>
+            <span className="text-slate-700 font-medium">이동</span>
           </div>
-          <div className="flex items-center gap-2">
-            <span className="text-slate-500">휠</span><span className="text-slate-300">확대/축소</span>
+          <div className="flex items-center gap-2.5">
+            <span className="text-slate-400 w-10">휠</span>
+            <span className="text-slate-700 font-medium">확대/축소</span>
           </div>
-          <div className="mt-1.5 pt-1.5 border-t border-slate-700/50">
-            <Link href="/" className="text-sky-400 hover:text-sky-300 transition-colors">
+          <div className="mt-1.5 pt-1.5 border-t border-slate-100">
+            <Link href="/" className="text-blue-500 hover:text-blue-600 font-medium transition-colors">
               ← 대시보드
             </Link>
           </div>
@@ -438,14 +454,14 @@ function HUD() {
 
       {/* 하단 좌측 — 구역 범례 */}
       <div className="absolute bottom-4 left-4 z-10">
-        <div className="bg-slate-900/85 backdrop-blur border border-slate-700/60 rounded-xl px-3.5 py-3 shadow-xl">
-          <p className="text-[10px] font-mono text-slate-500 uppercase tracking-wider mb-2">구역</p>
-          <div className="space-y-1.5">
-            {ZONE_LEGEND.map(({ color, label }) => (
-              <div key={label} className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-sm flex-shrink-0 opacity-70"
-                  style={{ backgroundColor: color, boxShadow: `0 0 6px ${color}66` }} />
-                <span className="text-[11px] text-slate-300">{label}</span>
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-lg">
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-2.5">구역</p>
+          <div className="space-y-2">
+            {ZONE_LEGEND.map(({ fill, border, label }) => (
+              <div key={label} className="flex items-center gap-2.5">
+                <span className="w-4 h-4 rounded flex-shrink-0 border"
+                  style={{ backgroundColor: fill, borderColor: border }} />
+                <span className="text-[12px] text-slate-600 font-medium">{label}</span>
               </div>
             ))}
           </div>
@@ -454,18 +470,18 @@ function HUD() {
 
       {/* 하단 우측 — 선반 카테고리 범례 */}
       <div className="absolute bottom-4 right-4 z-10">
-        <div className="bg-slate-900/85 backdrop-blur border border-slate-700/60 rounded-xl px-3.5 py-3 shadow-xl">
-          <p className="text-[10px] font-mono text-slate-500 uppercase tracking-wider mb-2">선반 카테고리</p>
-          <div className="grid grid-cols-2 gap-x-4 gap-y-1.5">
+        <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3 shadow-lg">
+          <p className="text-[10px] font-semibold text-slate-400 uppercase tracking-widest mb-2.5">선반 카테고리</p>
+          <div className="grid grid-cols-2 gap-x-5 gap-y-2">
             {Object.entries(CAT_COLORS).map(([cat, color]) => (
               <div key={cat} className="flex items-center gap-2">
-                <span className="w-3 h-3 rounded-sm flex-shrink-0"
-                  style={{ backgroundColor: color, boxShadow: `0 0 5px ${color}88` }} />
-                <span className="text-[11px] text-slate-300">{CAT_LABELS[cat]}</span>
+                <span className="w-3.5 h-3.5 rounded-sm flex-shrink-0"
+                  style={{ backgroundColor: color }} />
+                <span className="text-[12px] text-slate-600 font-medium">{CAT_LABELS[cat]}</span>
               </div>
             ))}
           </div>
-          <p className="text-[10px] text-slate-500 mt-2 pt-1.5 border-t border-slate-700/50">
+          <p className="text-[11px] text-slate-400 mt-2 pt-2 border-t border-slate-100">
             총 256개 선반
           </p>
         </div>
@@ -479,12 +495,13 @@ function HUD() {
 // ─────────────────────────────────────────────────────────────────────────────
 export default function TopView() {
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-[#060C18]">
+    <div className="relative w-screen h-screen overflow-hidden bg-white">
       <Canvas
         orthographic
+        shadows                          // 그림자 활성화
         camera={{
-          position: [0, 300, 0.001],   // 거의 수직 탑뷰 (+0.001 짐벌락 방지)
-          up: [0, 0, -1],              // 화면 위 = 북쪽 (−Z)
+          position: [0, 220, 65],        // 약간 앞쪽으로 기울여 입체감 부여
+          up: [0, 0, -1],               // 화면 위 = 북쪽 (−Z)
           zoom: 5,
           near: 1,
           far: 2000,
