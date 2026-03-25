@@ -10,7 +10,7 @@ use crate::proto::fms_v1::{MissionCommand, CommandType, MissionNode, ActionType}
 use super::state::AppState;
 use super::ws::ws_cart_handler;
 use super::handlers::sessions::{list_sessions, get_session_result, compare_sessions};
-use super::handlers::dashboard::{get_orders, get_missions, get_carts, get_inventory};
+use super::handlers::dashboard::{get_orders, get_missions, get_carts, get_inventory, get_active_paths, get_events, get_alerts};
 use super::handlers::voice::{post_voice, get_voice_logs};
 use super::handlers::debug::debug_plan;
 
@@ -92,6 +92,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/dashboard/missions", get(get_missions))
         .route("/api/dashboard/carts", get(get_carts))
         .route("/api/dashboard/inventory", get(get_inventory))
+        .route("/api/dashboard/events", get(get_events))
+        .route("/api/dashboard/alerts", get(get_alerts))
+        // 활성 미션 경로
+        .route("/api/missions/active", get(get_active_paths))
         // 음성 로그 API
         .route("/api/voice", post(post_voice))
         .route("/api/voice/logs", get(get_voice_logs))

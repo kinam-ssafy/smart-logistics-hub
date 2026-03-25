@@ -194,6 +194,11 @@ pub async fn build_mission(
         ));
     }
 
+    // node_id에 mission_id 접두사 → 미션 간 PK 충돌 방지
+    for node in &mut nodes {
+        node.node_id = format!("{}_{}", mission_id, node.node_id);
+    }
+
     // DB INSERT
     let session_id = fms.session_id.load(std::sync::atomic::Ordering::Relaxed);
     if let Err(e) = mission_query::insert_mission(pool, &mission_id, session_id, cart_id, order_id, &nodes).await {
