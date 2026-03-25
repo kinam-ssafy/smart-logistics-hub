@@ -34,18 +34,20 @@ class TextReplacedYaml(Substitution):
 
     RewrittenYaml은 YAML을 파싱→재직렬화하면서 critics 등
     중첩 구조를 망가뜨리므로, 단순 str.replace로 대체한다.
+    root_key가 지정되면 전체 내용을 해당 키 아래로 들여쓰기하여
+    네임스페이스 노드가 파라미터를 올바르게 로드하도록 한다.
     """
 
-    def __init__(self, source_file, replacements):
+    def __init__(self, source_file, replacements, root_key=None):
         super().__init__()
         self._source_file = source_file
         self._replacements = replacements  # {old_str: LaunchConfiguration}
+        self._root_key = root_key          # Substitution or None
 
     def describe(self):
         return 'TextReplacedYaml({})'.format(self._source_file.describe())
 
     def perform(self, context: LaunchContext):
-        # source_file이 Substitution이면 resolve
         source_path = self._source_file.perform(context)
         with open(source_path, 'r') as f:
             content = f.read()
@@ -54,7 +56,17 @@ class TextReplacedYaml(Substitution):
             new_str = new_sub.perform(context)
             content = content.replace(old_str, new_str)
 
-        # 임시 파일에 저장 (Nav2 노드가 파일 경로로 읽음)
+        # root_key가 있으면 전체 YAML을 해당 키 아래로 래핑
+        # 네임스페이스 노드가 params를 찾으려면 YAML에 네임스페이스 키가 필요
+        if self._root_key is not None:
+            key = self._root_key.perform(context)
+            if key:
+                indented = '\n'.join(
+                    '  ' + line if line.strip() else line
+                    for line in content.splitlines()
+                )
+                content = key + ':\n' + indented + '\n'
+
         tmp = tempfile.NamedTemporaryFile(
             mode='w', suffix='.yaml', prefix='nav2_params_', delete=False)
         tmp.write(content)
@@ -93,9 +105,11 @@ def generate_launch_description():
 
     # === TextReplacedYaml: robot_01 → 실제 네임스페이스로 단순 텍스트 치환 ===
     # RewrittenYaml은 YAML 파싱→재직렬화 시 critics 리스트 등을 망가뜨림
+    # root_key로 네임스페이스를 YAML 최상위에 래핑 (네임스페이스 노드 파라미터 로딩에 필수)
     rewritten_params = TextReplacedYaml(
         source_file=params_file,
         replacements={'robot_01': robot_ns},
+        root_key=robot_ns,
     )
 
     # === Lifecycle nodes ===
