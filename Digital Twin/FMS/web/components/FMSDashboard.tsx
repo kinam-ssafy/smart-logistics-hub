@@ -480,12 +480,13 @@ const WAREHOUSE_SHELVES: Array<{ x: number; z: number; color: string }> = [
   { x:     -46, z:   -1.375, color: '#EC4899' },
 ]
 
-// ─── InstancedMesh 용 스펙 (좌우 반전: x → -x) ───
-const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x: -x, z }))
+// ─── InstancedMesh 용 스펙 (좌우 반전: x → -x, z 오프셋 적용) ───
+const SHELF_Z_OFFSET = -2
+const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x: -x, z: z + SHELF_Z_OFFSET }))
 
 const TOTE_SPECS: ToteSpec[] = WAREHOUSE_SHELVES.flatMap(({ x, z, color }) =>
   [1, 2, 3, 4, 5].flatMap((floor) =>
-    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x: -x, z, floor, slot, color })),
+    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x: -x, z: z + SHELF_Z_OFFSET, floor, slot, color })),
   ),
 )
 
@@ -760,15 +761,29 @@ export default function FMSDashboard() {
             </p>
           </div>
 
-          <span className={`text-xs px-2 py-0.5 rounded-full border ${
-            WS_URL
-              ? connected
-                ? 'border-emerald-500 text-emerald-400 bg-emerald-950/60'
-                : 'border-red-500 text-red-400 bg-red-950/60'
-              : 'border-slate-600 text-slate-500 bg-slate-900/60'
-          }`}>
-            {WS_URL ? (connected ? '● LIVE' : '○ 재연결') : '● DEMO'}
-          </span>
+          {(() => {
+            const hasActiveSession = apiSessions.some((s) => s.status === 'RUNNING')
+            const isLive = WS_URL && connected && hasActiveSession
+            const label = !WS_URL
+              ? '● DEMO'
+              : !connected
+                ? '○ 재연결'
+                : !hasActiveSession
+                  ? '○ 대기 중'
+                  : '● LIVE'
+            const cls = !WS_URL
+              ? 'border-slate-600 text-slate-500 bg-slate-900/60'
+              : !connected
+                ? 'border-red-500 text-red-400 bg-red-950/60'
+                : !hasActiveSession
+                  ? 'border-slate-500 text-slate-400 bg-slate-800/60'
+                  : 'border-emerald-500 text-emerald-400 bg-emerald-950/60'
+            return (
+              <span className={`text-xs px-2 py-0.5 rounded-full border ${cls}`}>
+                {label}
+              </span>
+            )
+          })()}
 
           {/* SIM 토글 */}
           <button
