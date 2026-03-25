@@ -1,6 +1,9 @@
-use axum::{extract::State, http::StatusCode, response::IntoResponse, Json};
+use std::collections::{HashMap, HashSet};
+use axum::{extract::State, response::IntoResponse, Json};
+use chrono::DateTime;
 use serde::Serialize;
 
+use crate::state::{CartEventLog, EventType};
 use crate::web::state::AppState;
 
 #[derive(Serialize)]
@@ -17,80 +20,92 @@ pub struct MissionEventItem {
 }
 
 #[derive(sqlx::FromRow)]
-struct Row {
-    log_id: i64,
-    cart_id: i32,
-    event_type: String,
-    current_mission_id: Option<String>,
-    last_node_id: Option<String>,
-    last_action_result: Option<String>,
-    recorded_at: String,
+struct OrderRow {
+    mission_id: String,
     order_id: Option<i32>,
 }
 
-/// GET /api/dashboard/events — 최근 미션 이벤트 (최대 30건)
+/// GET /api/dashboard/events — 실시간 미션 이벤트 (in-memory 버퍼 기반, 최대 30건)
+/// cart_status_log는 세션 종료 시에만 DB에 기록되므로, 실행 중에는 메모리 버퍼를 직접 읽음.
 pub async fn get_events(State(state): State<AppState>) -> impl IntoResponse {
-    let result = sqlx::query_as::<_, Row>(
-        "SELECT l.log_id, l.cart_id, l.event_type, \
-                l.current_mission_id, l.last_node_id, l.last_action_result, \
-                TO_CHAR(l.recorded_at, 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS recorded_at, \
-                m.order_id \
-         FROM cart_status_log l \
-         LEFT JOIN missions m ON l.current_mission_id = m.mission_id \
-         WHERE l.session_id = (SELECT MAX(session_id) FROM simulation_sessions) \
-           AND l.event_type IN ('MISSION_COMPLETE', 'MISSION_ABORT', 'ACTION_RESULT', 'NODE_ARRIVED') \
-         ORDER BY l.recorded_at DESC \
-         LIMIT 30",
-    )
-    .fetch_all(&state.pool)
-    .await;
+    // 1) 관련 이벤트 수집 — lock을 잠깐만 보유 후 즉시 해제
+    let relevant: Vec<CartEventLog> = {
+        let buf = state.fms.event_buffer.read().await;
+        buf.iter()
+            .filter(|e| matches!(
+                e.event_type,
+                EventType::MissionComplete | EventType::MissionAbort
+                | EventType::ActionResult | EventType::NodeArrived
+            ))
+            .rev()
+            .take(30)
+            .cloned()
+            .collect()
+    };
 
-    match result {
-        Ok(rows) => {
-            let events: Vec<MissionEventItem> = rows
-                .into_iter()
-                .map(|r| {
-                    let event = match r.event_type.as_str() {
-                        "MISSION_COMPLETE" => "MISSION_COMPLETED".to_string(),
-                        "MISSION_ABORT" => "MISSION_FAILED".to_string(),
-                        "NODE_ARRIVED" => "NODE_COMPLETED".to_string(),
-                        "ACTION_RESULT" => {
-                            if r.last_action_result.as_deref() == Some("RESULT_SUCCESS") {
-                                "NODE_COMPLETED".to_string()
-                            } else {
-                                "NODE_FAILED".to_string()
-                            }
-                        }
-                        other => other.to_string(),
-                    };
+    // 2) mission_id → order_id 조회 (배치)
+    let mission_ids: Vec<String> = relevant.iter()
+        .filter(|e| !e.current_mission_id.is_empty())
+        .map(|e| e.current_mission_id.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
 
-                    // action 추출: last_node_id에서 pick/drop 등 추론
-                    let action = r.last_node_id.as_ref().and_then(|nid| {
-                        if nid.contains("pick") { Some("ACTION_PICKUP".to_string()) }
-                        else if nid.contains("drop") { Some("ACTION_DROPOFF".to_string()) }
-                        else if nid.contains("charge") { Some("ACTION_CHARGE".to_string()) }
-                        else { None }
-                    });
+    let order_map: HashMap<String, i32> = if mission_ids.is_empty() {
+        HashMap::new()
+    } else {
+        sqlx::query_as::<_, OrderRow>(
+            "SELECT mission_id, order_id FROM missions WHERE mission_id = ANY($1)",
+        )
+        .bind(&mission_ids[..])
+        .fetch_all(&state.pool)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|r| r.order_id.map(|oid| (r.mission_id, oid)))
+        .collect()
+    };
 
-                    MissionEventItem {
-                        id: format!("e{}", r.log_id),
-                        event,
-                        mission_id: r.current_mission_id.unwrap_or_default(),
-                        cart_id: r.cart_id,
-                        order_id: r.order_id,
-                        node_id: r.last_node_id,
-                        action,
-                        result: r.last_action_result,
-                        timestamp: r.recorded_at,
-                    }
-                })
-                .collect();
+    // 3) 응답 빌드
+    let events: Vec<MissionEventItem> = relevant.iter()
+        .enumerate()
+        .map(|(i, e)| {
+            let event = match e.event_type {
+                EventType::MissionComplete => "MISSION_COMPLETED",
+                EventType::MissionAbort   => "MISSION_FAILED",
+                EventType::NodeArrived    => "NODE_COMPLETED",
+                EventType::ActionResult   => {
+                    if e.last_action_result == "RESULT_SUCCESS" { "NODE_COMPLETED" } else { "NODE_FAILED" }
+                }
+                _ => "UNKNOWN",
+            };
 
-            Json(events).into_response()
-        }
-        Err(e) => {
-            eprintln!("get_events 쿼리 실패: {e}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
-        }
-    }
+            let action = if e.last_node_id.contains("pick") {
+                Some("ACTION_PICKUP".to_string())
+            } else if e.last_node_id.contains("drop") {
+                Some("ACTION_DROPOFF".to_string())
+            } else if e.last_node_id.contains("charge") {
+                Some("ACTION_CHARGE".to_string())
+            } else {
+                None
+            };
+
+            let dt: DateTime<chrono::Utc> = e.recorded_at.into();
+            let timestamp = dt.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+
+            MissionEventItem {
+                id: format!("e{i}"),
+                event: event.to_string(),
+                mission_id: e.current_mission_id.clone(),
+                cart_id: e.cart_id,
+                order_id: order_map.get(&e.current_mission_id).copied(),
+                node_id: if e.last_node_id.is_empty() { None } else { Some(e.last_node_id.clone()) },
+                action,
+                result: if e.last_action_result.is_empty() { None } else { Some(e.last_action_result.clone()) },
+                timestamp,
+            }
+        })
+        .collect();
+
+    Json(events).into_response()
 }
