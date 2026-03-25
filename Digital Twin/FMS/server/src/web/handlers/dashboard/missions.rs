@@ -27,8 +27,8 @@ pub async fn get_missions(State(state): State<AppState>) -> impl IntoResponse {
             COUNT(*) FILTER (WHERE m.status = 'COMPLETED')   AS completed, \
             COUNT(*) FILTER (WHERE m.status = 'FAILED')      AS failed, \
             COUNT(*) FILTER (WHERE m.status = 'ABORTED')     AS aborted, \
-            AVG(EXTRACT(EPOCH FROM (m.completed_at - m.started_at))) \
-                FILTER (WHERE m.completed_at IS NOT NULL AND m.started_at IS NOT NULL) \
+            (AVG(EXTRACT(EPOCH FROM (m.completed_at - m.started_at))) \
+                FILTER (WHERE m.completed_at IS NOT NULL AND m.started_at IS NOT NULL))::FLOAT8 \
                 AS avg_duration_sec, \
             (SELECT COUNT(*) FROM mission_nodes n \
              JOIN m m2 ON n.mission_id = m2.mission_id \

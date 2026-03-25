@@ -29,11 +29,11 @@ pub async fn get_orders(State(state): State<AppState>) -> impl IntoResponse {
             COUNT(*) FILTER (WHERE status = 'PROCESSING') AS processing, \
             COUNT(*) FILTER (WHERE status = 'FULFILLED')  AS fulfilled, \
             COUNT(*) FILTER (WHERE status = 'CANCELLED')  AS cancelled, \
-            AVG(EXTRACT(EPOCH FROM (assigned_at - created_at))) \
-                FILTER (WHERE assigned_at IS NOT NULL) \
+            (AVG(EXTRACT(EPOCH FROM (assigned_at - created_at))) \
+                FILTER (WHERE assigned_at IS NOT NULL))::FLOAT8 \
                 AS avg_wait_time_sec, \
-            AVG(EXTRACT(EPOCH FROM (fulfilled_at - created_at))) \
-                FILTER (WHERE fulfilled_at IS NOT NULL) \
+            (AVG(EXTRACT(EPOCH FROM (fulfilled_at - created_at))) \
+                FILTER (WHERE fulfilled_at IS NOT NULL))::FLOAT8 \
                 AS avg_fulfillment_time_sec \
          FROM orders \
          WHERE session_id = (SELECT MAX(session_id) FROM simulation_sessions)",

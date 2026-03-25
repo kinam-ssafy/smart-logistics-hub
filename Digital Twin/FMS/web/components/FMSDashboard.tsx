@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, memo } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { MapControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -175,7 +175,7 @@ function FactoryBorder() {
   )
 }
 
-function DynamicRobot({ data, selected, onToggle }: {
+const DynamicRobot = memo(function DynamicRobot({ data, selected, onToggle }: {
   data: RobotData; selected: boolean; onToggle: () => void
 }) {
   const groupRef = useRef<THREE.Group>(null!)
@@ -208,7 +208,16 @@ function DynamicRobot({ data, selected, onToggle }: {
       )}
     </group>
   )
-}
+}, (prev, next) =>
+  prev.selected === next.selected &&
+  prev.data.state === next.data.state &&
+  prev.data.liftRatio === next.data.liftRatio &&
+  prev.data.x === next.data.x &&
+  prev.data.z === next.data.z &&
+  prev.data.yaw === next.data.yaw &&
+  prev.data.battery === next.data.battery &&
+  prev.data.currentMissionId === next.data.currentMissionId
+)
 
 // ─── 실제 창고 256개 선반 (Unity 좌표 변환: +63.0, +108.471) ───
 // 카테고리별 색상: A=빨강, B=주황, C=노랑, D=초록, E=파랑, F=보라, G=분홍
@@ -486,7 +495,7 @@ const PATH_COLOR_BY_STATUS: Record<string, string> = {
   PENDING:     '#FBBF24', // 노랑 — 대기
 }
 
-function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
+const FactoryScene = memo(function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
   robots: Map<number, RobotData>; selectedIds: Set<number>; onToggle: (id: number) => void
   activePaths: ActiveMissionPath[]
 }) {
@@ -496,7 +505,7 @@ function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
       <ambientLight intensity={1.0} />
       <directionalLight
         position={[60, 100, 40]} intensity={0.8} castShadow
-        shadow-mapSize-width={2048} shadow-mapSize-height={2048}
+        shadow-mapSize-width={1024} shadow-mapSize-height={1024}
         shadow-camera-left={-90}  shadow-camera-right={90}
         shadow-camera-top={50}    shadow-camera-bottom={-50}
       />
@@ -529,9 +538,9 @@ function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
       {/* 활성 미션 경로 */}
       {activePaths.map((mp) => {
         const pts: [number, number, number][] = mp.nodes.map((n) => [
-          n.target_x,   // ROS x → Three.js x
-          0.05,          // 바닥 살짝 위
-          n.target_y,    // ROS y → Three.js z
+          n.target_y + 85.772614,   // ROS y → Three.js x
+          0.05,                      // 바닥 살짝 위
+          n.target_x + 43.149,       // ROS x → Three.js z
         ])
         if (pts.length < 2) return null
         return (
@@ -544,7 +553,7 @@ function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
       })}
     </>
   )
-}
+})
 
 // ─────────────────────────────────────────────────────────────────────────────
 // API 미응답 시 빈 폴백 (로딩 전 표시)
@@ -747,7 +756,7 @@ export default function FMSDashboard() {
           <div>
             <h1 className="text-sm font-bold text-white leading-none">FMS 관제 대시보드</h1>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              로봇 {robots.size}기 · 선반 256개 · 로봇 클릭 → 상태 토글
+              로봇 {apiCarts?.summary.total ?? robots.size}기 · 선반 256개 · 로봇 클릭 → 상태 토글
             </p>
           </div>
 
