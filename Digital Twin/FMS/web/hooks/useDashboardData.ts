@@ -62,16 +62,16 @@ export function useDashboardData(intervalMs = 5000) {
   const [alerts,   setAlerts]   = useState<AlertItem[]>([])
   const [sessions, setSessions] = useState<SessionRow[]>([])
 
-  const fetchAll = useCallback(async () => {
+  const fetchAll = useCallback(async (signal: AbortSignal) => {
     if (!API) return
 
     const [cRes, mRes, oRes, eRes, aRes, sRes] = await Promise.allSettled([
-      fetch(`${API}/api/dashboard/carts`),
-      fetch(`${API}/api/dashboard/missions`),
-      fetch(`${API}/api/dashboard/orders`),
-      fetch(`${API}/api/dashboard/events`),
-      fetch(`${API}/api/dashboard/alerts`),
-      fetch(`${API}/api/sessions`),
+      fetch(`${API}/api/dashboard/carts`,    { signal }),
+      fetch(`${API}/api/dashboard/missions`, { signal }),
+      fetch(`${API}/api/dashboard/orders`,   { signal }),
+      fetch(`${API}/api/dashboard/events`,   { signal }),
+      fetch(`${API}/api/dashboard/alerts`,   { signal }),
+      fetch(`${API}/api/sessions`,           { signal }),
     ])
 
     if (cRes.status === 'fulfilled' && cRes.value.ok) {
@@ -96,9 +96,18 @@ export function useDashboardData(intervalMs = 5000) {
   }, [])
 
   useEffect(() => {
-    fetchAll()
-    const timer = setInterval(fetchAll, intervalMs)
-    return () => clearInterval(timer)
+    // AbortController로 이전 배치 취소 — 요청 누적 방지
+    let ctrl = new AbortController()
+
+    async function run() {
+      ctrl.abort()                       // 진행 중인 이전 배치 취소
+      ctrl = new AbortController()
+      await fetchAll(ctrl.signal)
+    }
+
+    run()
+    const timer = setInterval(run, intervalMs)
+    return () => { clearInterval(timer); ctrl.abort() }
   }, [fetchAll, intervalMs])
 
   return { carts, missions, orders, events, alerts, sessions }

@@ -152,13 +152,15 @@ export function useRobotWebSocket(wsUrl?: string) {
 
     let ws: WebSocket
     let retryTimer: ReturnType<typeof setTimeout>
+    let retryDelay = 1000   // 지수 백오프: 1s → 2s → 4s → … → 최대 30s
 
     function connect() {
       ws = new WebSocket(wsUrl!)
-      ws.onopen  = () => setConnected(true)
+      ws.onopen  = () => { setConnected(true); retryDelay = 1000 }  // 성공 시 리셋
       ws.onclose = () => {
         setConnected(false)
-        retryTimer = setTimeout(connect, 3000)
+        retryTimer = setTimeout(connect, retryDelay)
+        retryDelay = Math.min(retryDelay * 2, 30_000)
       }
       ws.onerror = () => ws.close()
       ws.onmessage = (evt) => {
