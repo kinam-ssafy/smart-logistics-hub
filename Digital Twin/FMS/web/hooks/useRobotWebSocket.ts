@@ -92,10 +92,44 @@ interface CartStatusData {
 }
 
 interface WsMessage {
-  type:       string
+  type?:      string
   data?:      CartStatusData
+  // 구버전 서버 호환: 메시지가 envelope 없이 flat하게 올 때
+  cart_id?:   number
   event?:     string
   severity?:  string
+}
+
+// 구버전 서버: state 가 proto enum 정수(i32)로 옴 → 문자열 변환
+// proto: IDLE=1, MOVING=2, AVOIDING=3, WORKING=4, CHARGING=5, ERROR=6
+const LEGACY_STATES: Record<number, BotState> = {
+  1: 'CART_STATE_IDLE',
+  2: 'CART_STATE_MOVING',
+  3: 'CART_STATE_AVOIDING',
+  4: 'CART_STATE_WORKING',
+  5: 'CART_STATE_CHARGING',
+  6: 'CART_STATE_ERROR',
+}
+
+function parseCartData(raw: Record<string, unknown>): CartStatusData | null {
+  const cart_id = typeof raw.cart_id === 'number' ? raw.cart_id : null
+  if (cart_id === null) return null
+  const stateRaw = raw.state
+  const state: BotState | undefined =
+    typeof stateRaw === 'string' ? stateRaw as BotState
+    : typeof stateRaw === 'number' ? (LEGACY_STATES[stateRaw] ?? 'CART_STATE_IDLE')
+    : undefined
+  return {
+    cart_id,
+    x:                    typeof raw.x             === 'number' ? raw.x             : undefined,
+    y:                    typeof raw.y             === 'number' ? raw.y             : undefined,
+    yaw:                  typeof raw.yaw           === 'number' ? raw.yaw           : undefined,
+    state,
+    battery_level:        typeof raw.battery_level === 'number' ? raw.battery_level : undefined,
+    current_mission_id:   typeof raw.current_mission_id   === 'string' ? raw.current_mission_id   : null,
+    last_processed_node_id: typeof raw.last_processed_node_id === 'string' ? raw.last_processed_node_id : null,
+    last_action_result:   typeof raw.last_action_result   === 'string' ? raw.last_action_result   : null,
+  }
 }
 
 export function useRobotWebSocket(wsUrl?: string) {
@@ -129,10 +163,18 @@ export function useRobotWebSocket(wsUrl?: string) {
       ws.onerror = () => ws.close()
       ws.onmessage = (evt) => {
         try {
-          const msg: WsMessage = JSON.parse(evt.data as string)
-          if (msg.type !== 'cart_status' || !msg.data) return
+          const raw = JSON.parse(evt.data as string) as WsMessage & Record<string, unknown>
+          // 신버전: { type: "cart_status", data: {...} }
+          // 구버전: flat { cart_id, x, y, state(int), ... }
+          let data: CartStatusData | null = null
+          if (raw.type === 'cart_status' && raw.data) {
+            data = parseCartData(raw.data as unknown as Record<string, unknown>)
+          } else if (typeof raw.cart_id === 'number') {
+            data = parseCartData(raw as Record<string, unknown>)
+          }
+          if (!data) return
           // React setState 대신 ref에 누적 — 같은 cart_id는 최신 값으로 덮어씀
-          pendingRef.current.set(msg.data.cart_id, msg.data)
+          pendingRef.current.set(data.cart_id, data)
         } catch { /* ignore */ }
       }
     }

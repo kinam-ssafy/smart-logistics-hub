@@ -25,9 +25,7 @@ export function useActivePaths(intervalMs = 5000) {
   const [paths, setPaths] = useState<ActiveMissionPath[]>([])
 
   useEffect(() => {
-    const apiUrl = process.env.NEXT_PUBLIC_FMS_API_URL
-    if (!apiUrl) return
-
+    const apiUrl = process.env.NEXT_PUBLIC_FMS_API_URL ?? ''
     let alive = true
 
     async function fetch_paths() {
