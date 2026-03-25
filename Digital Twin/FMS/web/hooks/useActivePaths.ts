@@ -26,20 +26,20 @@ export function useActivePaths(intervalMs = 5000) {
 
   useEffect(() => {
     const apiUrl = process.env.NEXT_PUBLIC_FMS_API_URL ?? ''
-    let alive = true
+    let ctrl = new AbortController()
 
     async function fetch_paths() {
+      ctrl.abort()
+      ctrl = new AbortController()
       try {
-        const res = await fetch(`${apiUrl}/api/missions/active`)
-        if (res.ok && alive) {
-          setPaths(await res.json())
-        }
-      } catch { /* ignore */ }
+        const res = await fetch(`${apiUrl}/api/missions/active`, { signal: ctrl.signal })
+        if (res.ok) setPaths(await res.json())
+      } catch { /* abort or network error — ignore */ }
     }
 
     fetch_paths()
     const timer = setInterval(fetch_paths, intervalMs)
-    return () => { alive = false; clearInterval(timer) }
+    return () => { clearInterval(timer); ctrl.abort() }
   }, [intervalMs])
 
   return paths
