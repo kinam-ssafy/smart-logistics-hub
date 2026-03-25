@@ -7,7 +7,9 @@ use super::reservation::{ReservationTable, TimedNode};
 const WAIT_COST: u32 = 1;
 
 /// 탐색 최대 타임스텝 제한 (무한 루프 방지)
-const MAX_TIMESTEP: u32 = 3000;
+/// 3000 → 10000: DROPOFF 등 병목 구역에서 다수 카트 예약이 몰릴 때
+/// 3000초 내 빈 슬롯을 못 찾아 경로 탐색 실패하는 문제 완화
+const MAX_TIMESTEP: u32 = 10000;
 
 /// A* 탐색 결과
 #[derive(Debug)]

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef } from 'react'
+import { useState, useRef, memo, useCallback } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { MapControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -14,15 +14,18 @@ import { ShelvesInstanced, type ShelfSpec }   from '@/components/scene/objects/S
 import { TotesInstanced,   type ToteSpec  }   from '@/components/scene/objects/TotesInstanced'
 import { useRobotWebSocket, type RobotData }  from '@/hooks/useRobotWebSocket'
 import { useDemoSimulation }                from '@/hooks/useDemoSimulation'
+import { useActivePaths, type ActiveMissionPath } from '@/hooks/useActivePaths'
+import { CartPath }                         from '@/components/scene/objects/CartPath'
 
-import { CartFleetCard, type CartsData }      from '@/components/dashboard/CartFleetCard'
-import { MissionFeed,  type MissionEventItem } from '@/components/dashboard/MissionFeed'
-import { MissionsCard, type MissionsData }    from '@/components/dashboard/MissionsCard'
-import { OrdersCard,   type OrdersData }      from '@/components/dashboard/OrdersCard'
-import { AlertPanel,   type AlertItem }       from '@/components/dashboard/AlertPanel'
-import { VoiceLogPanel }                      from '@/components/dashboard/VoiceLogPanel'
-import { useVoiceLogs }                       from '@/hooks/useVoiceLogs'
-import { SessionList,  type SessionRow }      from '@/components/dashboard/SessionList'
+import { CartFleetCard, type CartsData }   from '@/components/dashboard/CartFleetCard'
+import { MissionFeed }                     from '@/components/dashboard/MissionFeed'
+import { MissionsCard, type MissionsData } from '@/components/dashboard/MissionsCard'
+import { OrdersCard,   type OrdersData }   from '@/components/dashboard/OrdersCard'
+import { AlertPanel }                      from '@/components/dashboard/AlertPanel'
+import { VoiceLogPanel }                   from '@/components/dashboard/VoiceLogPanel'
+import { useVoiceLogs }                    from '@/hooks/useVoiceLogs'
+import { useDashboardData }                from '@/hooks/useDashboardData'
+import { SessionList }                     from '@/components/dashboard/SessionList'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 공장 치수  W=160, D=84  (X: -80~80, Z: -42~42)
@@ -172,7 +175,7 @@ function FactoryBorder() {
   )
 }
 
-function DynamicRobot({ data, selected, onToggle }: {
+const DynamicRobot = memo(function DynamicRobot({ data, selected, onToggle }: {
   data: RobotData; selected: boolean; onToggle: () => void
 }) {
   const groupRef = useRef<THREE.Group>(null!)
@@ -205,7 +208,16 @@ function DynamicRobot({ data, selected, onToggle }: {
       )}
     </group>
   )
-}
+}, (prev, next) =>
+  prev.selected === next.selected &&
+  prev.data.state === next.data.state &&
+  prev.data.liftRatio === next.data.liftRatio &&
+  prev.data.x === next.data.x &&
+  prev.data.z === next.data.z &&
+  prev.data.yaw === next.data.yaw &&
+  prev.data.battery === next.data.battery &&
+  prev.data.currentMissionId === next.data.currentMissionId
+)
 
 // ─── 실제 창고 256개 선반 (Unity 좌표 변환: +63.0, +108.471) ───
 // 카테고리별 색상: A=빨강, B=주황, C=노랑, D=초록, E=파랑, F=보라, G=분홍
@@ -468,45 +480,88 @@ const WAREHOUSE_SHELVES: Array<{ x: number; z: number; color: string }> = [
   { x:     -46, z:   -1.375, color: '#EC4899' },
 ]
 
-// ─── InstancedMesh 용 스펙 (좌우 반전: x → -x) ───
-const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x: -x, z }))
+// ─── InstancedMesh 용 스펙 (좌우 반전: x → -x, z 오프셋 적용) ───
+const SHELF_Z_OFFSET = -2
+const SHELF_SPECS: ShelfSpec[] = WAREHOUSE_SHELVES.map(({ x, z }) => ({ x: -x, z: z + SHELF_Z_OFFSET }))
 
 const TOTE_SPECS: ToteSpec[] = WAREHOUSE_SHELVES.flatMap(({ x, z, color }) =>
   [1, 2, 3, 4, 5].flatMap((floor) =>
-    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x: -x, z, floor, slot, color })),
+    [1, 2, 3, 4, 5].map((slot): ToteSpec => ({ x: -x, z: z + SHELF_Z_OFFSET, floor, slot, color })),
   ),
 )
 
-function FactoryScene({ robots, selectedIds, onToggle }: {
+// 로봇별 경로 색상 팔레트 (cart_id 기준 순환)
+const CART_PATH_PALETTE = [
+  '#34D399', // emerald
+  '#60A5FA', // blue
+  '#F472B6', // pink
+  '#FBBF24', // amber
+  '#A78BFA', // violet
+  '#FB923C', // orange
+  '#22D3EE', // cyan
+  '#86EFAC', // light green
+  '#FCA5A5', // light red
+  '#93C5FD', // light blue
+  '#F9A8D4', // light pink
+  '#FDE68A', // light yellow
+]
+function cartPathColor(cartId: number): string {
+  return CART_PATH_PALETTE[(cartId - 1) % CART_PATH_PALETTE.length]
+}
+
+// ── 정적 씬: 마운트 후 리렌더 없음 ──────────────────────────────────────────
+const StaticScene = memo(function StaticScene() {
+  return (
+    <>
+      <ambientLight intensity={1.0} />
+      <directionalLight
+        position={[60, 100, 40]} intensity={0.8} castShadow
+        shadow-mapSize-width={1024} shadow-mapSize-height={1024}
+        shadow-camera-left={-90}  shadow-camera-right={90}
+        shadow-camera-top={50}    shadow-camera-bottom={-50}
+      />
+      <Floor size={300} />
+      <FactoryBorder />
+      <Wall length={OB.W}  axis="x" position={[      0, 0, OB.N     ]} windows={20} />
+      <Wall length={50}    axis="z" position={[OB.L,  0, OB.N + 25  ]} windows={4}  />
+      <Wall length={50}    axis="z" position={[OB.R,  0, OB.N + 25  ]} windows={4}  />
+      <WarehouseZones />
+      <ShelvesInstanced specs={SHELF_SPECS} />
+      <TotesInstanced   specs={TOTE_SPECS} />
+    </>
+  )
+})
+
+// ── 경로 레이어: activePaths 바뀔 때만 리렌더 (폴링 주기 ~3s) ────────────────
+const PathsLayer = memo(function PathsLayer({ activePaths }: { activePaths: ActiveMissionPath[] }) {
+  return (
+    <>
+      {activePaths.map((mp) => {
+        const pts: [number, number, number][] = mp.nodes.map((n) => [
+          n.target_y + 85.772614,
+          0.05,
+          n.target_x + 43.149,
+        ])
+        if (pts.length < 2) return null
+        return (
+          <CartPath
+            key={mp.mission_id}
+            points={pts}
+            color={cartPathColor(mp.cart_id)}
+            dashed={mp.status === 'PENDING'}
+          />
+        )
+      })}
+    </>
+  )
+})
+
+// ── 로봇 레이어: 위치/상태만 실시간 갱신 ───────────────────────────────────────
+const RobotsLayer = memo(function RobotsLayer({ robots, selectedIds, onToggle }: {
   robots: Map<number, RobotData>; selectedIds: Set<number>; onToggle: (id: number) => void
 }) {
   return (
     <>
-      {/* 선반이 MeshBasicMaterial 이므로 조명은 로봇 그림자용으로만 */}
-      <ambientLight intensity={1.0} />
-      <directionalLight
-        position={[60, 100, 40]} intensity={0.8} castShadow
-        shadow-mapSize-width={2048} shadow-mapSize-height={2048}
-        shadow-camera-left={-90}  shadow-camera-right={90}
-        shadow-camera-top={50}    shadow-camera-bottom={-50}
-      />
-
-      <Floor size={300} />
-      <FactoryBorder />
-
-      {/* 상단 벽: 외부 경계 북쪽 라인 + 좌·우 상단 코너 벽 */}
-      <Wall length={OB.W}  axis="x" position={[      0, 0, OB.N          ]} windows={20} />
-      <Wall length={50}    axis="z" position={[OB.L,  0, OB.N + 25      ]} windows={4}  />
-      <Wall length={50}    axis="z" position={[OB.R,  0, OB.N + 25      ]} windows={4}  />
-
-      {/* zone_metadata.json 기반 실제 구역 */}
-      <WarehouseZones />
-
-      {/* 선반 + 토트 (InstancedMesh — draw calls: 선반 3 + 토트 색상수+1) */}
-      <ShelvesInstanced specs={SHELF_SPECS} />
-      <TotesInstanced   specs={TOTE_SPECS} />
-
-      {/* 로봇 */}
       {Array.from(robots.values()).map((robot) => (
         <DynamicRobot
           key={robot.id}
@@ -517,106 +572,26 @@ function FactoryScene({ robots, selectedIds, onToggle }: {
       ))}
     </>
   )
-}
+})
 
 // ─────────────────────────────────────────────────────────────────────────────
-// 패널 Mock 데이터
+// API 미응답 시 빈 폴백 (로딩 전 표시)
 // ─────────────────────────────────────────────────────────────────────────────
-const now = new Date()
-function minsAgo(m: number) { return new Date(now.getTime() - m * 60_000).toISOString() }
-function secsAgo(s: number) { return new Date(now.getTime() - s * 1_000).toISOString() }
-
-const PANEL_CARTS: CartsData = {
-  summary: { total: 28, idle: 4, moving: 7, working: 4, charging: 10, error: 1, avg_battery: 67.4 },
-  carts: [
-    { cart_id:  1, state: 'CART_STATE_CHARGING', battery_level:  12, current_mission_id: null,          missions_completed:  5 },
-    { cart_id:  2, state: 'CART_STATE_CHARGING', battery_level:  38, current_mission_id: null,          missions_completed:  8 },
-    { cart_id:  3, state: 'CART_STATE_CHARGING', battery_level:  55, current_mission_id: null,          missions_completed: 11 },
-    { cart_id:  4, state: 'CART_STATE_CHARGING', battery_level:  72, current_mission_id: null,          missions_completed:  7 },
-    { cart_id:  5, state: 'CART_STATE_CHARGING', battery_level:  88, current_mission_id: null,          missions_completed: 14 },
-    { cart_id:  6, state: 'CART_STATE_CHARGING', battery_level:  45, current_mission_id: null,          missions_completed:  3 },
-    { cart_id:  7, state: 'CART_STATE_CHARGING', battery_level:  91, current_mission_id: null,          missions_completed:  9 },
-    { cart_id:  8, state: 'CART_STATE_CHARGING', battery_level:  67, current_mission_id: null,          missions_completed: 12 },
-    { cart_id:  9, state: 'CART_STATE_CHARGING', battery_level:  23, current_mission_id: null,          missions_completed:  6 },
-    { cart_id: 10, state: 'CART_STATE_CHARGING', battery_level: 100, current_mission_id: null,          missions_completed: 16 },
-    { cart_id: 11, state: 'CART_STATE_IDLE',     battery_level:  95, current_mission_id: null,          missions_completed: 18 },
-    { cart_id: 12, state: 'CART_STATE_IDLE',     battery_level:  88, current_mission_id: null,          missions_completed: 10 },
-    { cart_id: 13, state: 'CART_STATE_IDLE',     battery_level: 100, current_mission_id: null,          missions_completed: 21 },
-    { cart_id: 14, state: 'CART_STATE_IDLE',     battery_level:  81, current_mission_id: null,          missions_completed: 13 },
-    { cart_id: 15, state: 'CART_STATE_MOVING',   battery_level:  64, current_mission_id: 'mission_018', missions_completed: 19 },
-    { cart_id: 16, state: 'CART_STATE_MOVING',   battery_level:  71, current_mission_id: 'mission_023', missions_completed: 15 },
-    { cart_id: 17, state: 'CART_STATE_MOVING',   battery_level:  52, current_mission_id: 'mission_031', missions_completed:  8 },
-    { cart_id: 18, state: 'CART_STATE_MOVING',   battery_level:  83, current_mission_id: 'mission_009', missions_completed: 11 },
-    { cart_id: 19, state: 'CART_STATE_MOVING',   battery_level:  39, current_mission_id: 'mission_042', missions_completed:  7 },
-    { cart_id: 20, state: 'CART_STATE_MOVING',   battery_level:   9, current_mission_id: 'mission_055', missions_completed:  4 },
-    { cart_id: 21, state: 'CART_STATE_MOVING',   battery_level:  60, current_mission_id: 'mission_061', missions_completed:  9 },
-    { cart_id: 22, state: 'CART_STATE_WORKING',  battery_level:  72, current_mission_id: 'mission_042', missions_completed: 17 },
-    { cart_id: 23, state: 'CART_STATE_WORKING',  battery_level:  55, current_mission_id: 'mission_031', missions_completed: 12 },
-    { cart_id: 24, state: 'CART_STATE_WORKING',  battery_level:  63, current_mission_id: 'mission_055', missions_completed:  9 },
-    { cart_id: 25, state: 'CART_STATE_WORKING',  battery_level:  84, current_mission_id: 'mission_073', missions_completed: 14 },
-    { cart_id: 26, state: 'CART_STATE_AVOIDING', battery_level:  76, current_mission_id: 'mission_027', missions_completed: 11 },
-    { cart_id: 27, state: 'CART_STATE_AVOIDING', battery_level:  58, current_mission_id: 'mission_039', missions_completed:  8 },
-    { cart_id: 28, state: 'CART_STATE_ERROR',    battery_level:  40, current_mission_id: 'mission_009', missions_completed:  5 },
-  ],
+const FALLBACK_CARTS: CartsData = {
+  summary: { total: 0, idle: 0, moving: 0, working: 0, charging: 0, error: 0, avg_battery: 0 },
+  carts: [],
 }
 
-const PANEL_MISSIONS: MissionsData = {
-  session_id: 1, total: 520, pending: 5, in_progress: 11, completed: 498, failed: 4, aborted: 3,
-  success_rate: 0.987, avg_duration_sec: 38.4, pickup_failures: 6, path_blocked_events: 3, human_assist_pending: 1,
+const FALLBACK_MISSIONS: MissionsData = {
+  total: 0, pending: 0, in_progress: 0, completed: 0, failed: 0, aborted: 0,
+  success_rate: 0, avg_duration_sec: 0, pickup_failures: 0, path_blocked_events: 0, human_assist_pending: 0,
 }
 
-const PANEL_ORDERS: OrdersData = {
-  session_id: 1, total: 450, pending: 12, processing: 8, fulfilled: 425, cancelled: 5,
-  fulfillment_rate: 0.944, avg_wait_time_sec: 3.2, avg_fulfillment_time_sec: 45.7,
-  orders: [
-    { order_id: 451, status: 'PROCESSING', item_count: 2, created_at: secsAgo(8)  },
-    { order_id: 450, status: 'PROCESSING', item_count: 3, created_at: secsAgo(15) },
-    { order_id: 449, status: 'PROCESSING', item_count: 1, created_at: secsAgo(22) },
-    { order_id: 448, status: 'PENDING',    item_count: 4, created_at: secsAgo(30) },
-    { order_id: 447, status: 'PENDING',    item_count: 2, created_at: secsAgo(38) },
-    { order_id: 446, status: 'FULFILLED',  item_count: 1, created_at: secsAgo(55) },
-    { order_id: 445, status: 'FULFILLED',  item_count: 3, created_at: minsAgo(2)  },
-    { order_id: 444, status: 'FULFILLED',  item_count: 2, created_at: minsAgo(3)  },
-    { order_id: 443, status: 'CANCELLED',  item_count: 2, created_at: minsAgo(5)  },
-    { order_id: 442, status: 'FULFILLED',  item_count: 5, created_at: minsAgo(6)  },
-  ],
+const FALLBACK_ORDERS: OrdersData = {
+  total: 0, pending: 0, processing: 0, fulfilled: 0, cancelled: 0,
+  fulfillment_rate: 0, avg_wait_time_sec: 0, avg_fulfillment_time_sec: 0,
+  orders: [],
 }
-
-const PANEL_EVENTS: MissionEventItem[] = [
-  { id:'e1', event:'MISSION_COMPLETED', mission_id:'mission_042', cart_id:22, order_id:412, node_id:null,             action:null,            result:'RESULT_SUCCESS',       timestamp: secsAgo(8)  },
-  { id:'e2', event:'NODE_COMPLETED',    mission_id:'mission_018', cart_id:15, order_id:450, node_id:'node_pick_A_12', action:'ACTION_PICKUP', result:'RESULT_SUCCESS',       timestamp: secsAgo(15) },
-  { id:'e3', event:'NODE_FAILED',       mission_id:'mission_009', cart_id:28, order_id:443, node_id:'node_pick_A_12', action:'ACTION_PICKUP', result:'RESULT_PICKUP_FAILED', timestamp: secsAgo(45) },
-  { id:'e4', event:'MISSION_STARTED',   mission_id:'mission_061', cart_id:21, order_id:451, node_id:null,             action:null,            result:null,                   timestamp: secsAgo(60) },
-  { id:'e5', event:'NODE_COMPLETED',    mission_id:'mission_023', cart_id:16, order_id:448, node_id:'node_pick_B_07', action:'ACTION_PICKUP', result:'RESULT_SUCCESS',       timestamp: secsAgo(72) },
-  { id:'e6', event:'MISSION_COMPLETED', mission_id:'mission_031', cart_id:17, order_id:409, node_id:null,             action:null,            result:'RESULT_SUCCESS',       timestamp: minsAgo(2)  },
-  { id:'e7', event:'MISSION_FAILED',    mission_id:'mission_027', cart_id:26, order_id:438, node_id:null,             action:null,            result:'RESULT_PATH_BLOCKED',  timestamp: minsAgo(3)  },
-  { id:'e8', event:'MISSION_STARTED',   mission_id:'mission_073', cart_id:25, order_id:452, node_id:null,             action:null,            result:null,                   timestamp: minsAgo(5)  },
-]
-
-const PANEL_ALERTS: AlertItem[] = [
-  { id:'a1', severity:'CRITICAL', alert_type:'HUMAN_ASSIST_REQUIRED', cart_id:28, message:'카트 28: A_012 선반 피킹 실패, 휴먼 에러 처리 필요', timestamp: secsAgo(45)  },
-  { id:'a2', severity:'WARNING',  alert_type:'BATTERY_LOW',           cart_id:20, message:'카트 20: 배터리 9% — 즉시 충전 필요',                timestamp: secsAgo(90)  },
-  { id:'a3', severity:'WARNING',  alert_type:'PATH_BLOCKED',          cart_id:26, message:'카트 26: 경로 차단 — 회피 기동 중',                  timestamp: minsAgo(2)   },
-  { id:'a4', severity:'WARNING',  alert_type:'PICKUP_FAILED',         cart_id:16, message:'카트 16: B_007 피킹 실패 (tote_id=2241)',            timestamp: minsAgo(5)   },
-  { id:'a5', severity:'INFO',     alert_type:'BATTERY_LOW',           cart_id:19, message:'카트 19: 배터리 39% — 충전 권장',                   timestamp: minsAgo(8)   },
-  { id:'a6', severity:'INFO',     alert_type:'CART_ERROR',            cart_id:28, message:'카트 28: 센서 오류 감지 — 점검 필요',                timestamp: minsAgo(11)  },
-]
-
-
-const PANEL_SESSIONS: SessionRow[] = [
-  { session_id: 1, name: '로봇 28대, 초당 주문 10개', params: { robot_count: 28, order_rate_per_sec: 10, duration_min: 30 }, status: 'RUNNING',   started_at: minsAgo(15) },
-  {
-    session_id: 2, name: '로봇 15대, 초당 주문 5개', params: { robot_count: 15, order_rate_per_sec: 5, duration_min: 30 }, status: 'COMPLETED',
-    started_at: minsAgo(75), finished_at: minsAgo(45), duration_sec: 1800,
-    kpi: { fulfillment_rate: 0.831, mission_success_rate: 0.964, avg_robot_utilization: 0.95, avg_fulfillment_time_sec: 78.9 },
-  },
-  {
-    session_id: 3, name: '로봇 20대, 초당 주문 15개', params: { robot_count: 20, order_rate_per_sec: 15, duration_min: 60 }, status: 'COMPLETED',
-    started_at: minsAgo(200), finished_at: minsAgo(140), duration_sec: 3600,
-    kpi: { fulfillment_rate: 0.967, mission_success_rate: 0.981, avg_robot_utilization: 0.82, avg_fulfillment_time_sec: 45.2 },
-  },
-  { session_id: 4, name: '스트레스 테스트', params: { robot_count: 28, order_rate_per_sec: 20, duration_min: 15 }, status: 'ABORTED', started_at: minsAgo(300), finished_at: minsAgo(290), duration_sec: 600 },
-]
 
 // ─────────────────────────────────────────────────────────────────────────────
 // 범례 색상
@@ -742,19 +717,24 @@ export default function FMSDashboard() {
   const { robots: wsRobots, connected } = useRobotWebSocket(WS_URL)
   const { robots: simRobots }           = useDemoSimulation(simEnabled)
   const voiceLogs                       = useVoiceLogs()
+  const activePaths                     = useActivePaths(3000)
+  const {
+    carts: apiCarts, missions: apiMissions, orders: apiOrders,
+    events: apiEvents, alerts: apiAlerts, sessions: apiSessions,
+  } = useDashboardData(5000)
 
   // SIM 모드 시 시뮬레이션 데이터, 아닐 때 WebSocket(또는 기본) 데이터
   const robots = simEnabled ? simRobots : wsRobots
 
-  function toggleRobot(id: number) {
+  const toggleRobot = useCallback((id: number) => {
     setSelectedIds((prev) => {
       const next = new Set(prev)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-  }
+  }, [])
 
-  const critCount = PANEL_ALERTS.filter((a) => a.severity === 'CRITICAL').length
+  const critCount = apiAlerts.filter((a) => a.severity === 'CRITICAL').length
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950">
@@ -776,7 +756,9 @@ export default function FMSDashboard() {
           enableRotate={false} enableDamping dampingFactor={0.05}
           target={[0, 0, 0]} minZoom={3} maxZoom={300}
         />
-        <FactoryScene robots={robots} selectedIds={selectedIds} onToggle={toggleRobot} />
+        <StaticScene />
+        <PathsLayer activePaths={activePaths} />
+        <RobotsLayer robots={robots} selectedIds={selectedIds} onToggle={toggleRobot} />
       </Canvas>
 
       {/* ── 헤더 ── */}
@@ -795,19 +777,33 @@ export default function FMSDashboard() {
           <div>
             <h1 className="text-sm font-bold text-white leading-none">FMS 관제 대시보드</h1>
             <p className="text-[11px] text-slate-400 mt-0.5">
-              로봇 {robots.size}기 · 선반 256개 · 로봇 클릭 → 상태 토글
+              로봇 {apiCarts?.summary.total ?? robots.size}기 · 선반 256개 · 로봇 클릭 → 상태 토글
             </p>
           </div>
 
-          <span className={`text-xs px-2 py-0.5 rounded-full border ${
-            WS_URL
-              ? connected
-                ? 'border-emerald-500 text-emerald-400 bg-emerald-950/60'
-                : 'border-red-500 text-red-400 bg-red-950/60'
-              : 'border-slate-600 text-slate-500 bg-slate-900/60'
-          }`}>
-            {WS_URL ? (connected ? '● LIVE' : '○ 재연결') : '● DEMO'}
-          </span>
+          {(() => {
+            const hasActiveSession = apiSessions.some((s) => s.status === 'RUNNING')
+            const isLive = WS_URL && connected && hasActiveSession
+            const label = !WS_URL
+              ? '● DEMO'
+              : !connected
+                ? '○ 재연결'
+                : !hasActiveSession
+                  ? '○ 대기 중'
+                  : '● LIVE'
+            const cls = !WS_URL
+              ? 'border-slate-600 text-slate-500 bg-slate-900/60'
+              : !connected
+                ? 'border-red-500 text-red-400 bg-red-950/60'
+                : !hasActiveSession
+                  ? 'border-slate-500 text-slate-400 bg-slate-800/60'
+                  : 'border-emerald-500 text-emerald-400 bg-emerald-950/60'
+            return (
+              <span className={`text-xs px-2 py-0.5 rounded-full border ${cls}`}>
+                {label}
+              </span>
+            )
+          })()}
 
           {/* SIM 토글 */}
           <button
@@ -886,7 +882,7 @@ export default function FMSDashboard() {
                 onClick={(e) => e.stopPropagation()}
               >
                 <div className="p-4">
-                  <AlertPanel alerts={PANEL_ALERTS} maxRows={6} />
+                  <AlertPanel alerts={apiAlerts} maxRows={6} />
                 </div>
               </div>
             )}
@@ -905,7 +901,7 @@ export default function FMSDashboard() {
       {/* ── 좌측 드로어: 세션 기록 ── */}
       <Drawer open={leftOpen} side="left" width={520} title="세션 기록" onClose={() => setLeftOpen(false)}>
         <SessionList
-          sessions={PANEL_SESSIONS}
+          sessions={apiSessions}
           className="flex-1"
         />
       </Drawer>
@@ -914,22 +910,22 @@ export default function FMSDashboard() {
       <Drawer open={rightOpen} side="right" width={620} title="통계 대시보드" onClose={() => setRightOpen(false)}>
         {/* 1. 로봇 현황 */}
         <div className="flex-shrink-0" style={{ height: 340 }}>
-          <CartFleetCard data={PANEL_CARTS} className="h-full" />
+          <CartFleetCard data={apiCarts ?? FALLBACK_CARTS} className="h-full" />
         </div>
 
         {/* 2. 미션 이벤트 */}
         <div className="flex-shrink-0" style={{ height: 280 }}>
-          <MissionFeed events={PANEL_EVENTS} maxRows={6} className="h-full" />
+          <MissionFeed events={apiEvents} maxRows={6} className="h-full" />
         </div>
 
         {/* 3. 미션 현황 */}
         <div className="flex-shrink-0" style={{ height: 280 }}>
-          <MissionsCard data={PANEL_MISSIONS} className="h-full" />
+          <MissionsCard data={apiMissions ?? FALLBACK_MISSIONS} className="h-full" />
         </div>
 
         {/* 4. 주문 현황 */}
         <div className="flex-shrink-0" style={{ height: 360 }}>
-          <OrdersCard data={PANEL_ORDERS} className="h-full" />
+          <OrdersCard data={apiOrders ?? FALLBACK_ORDERS} className="h-full" />
         </div>
       </Drawer>
 

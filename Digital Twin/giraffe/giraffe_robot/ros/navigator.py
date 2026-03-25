@@ -12,15 +12,14 @@ from giraffe_robot.state import RobotState
 from giraffe_robot.mission_state import MissionState
 from giraffe_robot.constants import CartState, ActionType, ActionResult
 from giraffe_robot.fms.command.reporter import Reporter
+from giraffe_robot.ros.action_executor import ActionExecutor
 
 
 class Navigator:
     """MissionState의 노드를 순회하며 Nav2로 이동하고, 상태를 업데이트한다."""
 
-    # 시뮬레이션에서 PICKUP/DROPOFF 등 작업 소요 시간 (초)
-    WORK_DURATION = 3.0
-
-    def __init__(self, node: Node, state: RobotState, mission_state: MissionState, reporter: Reporter):
+    def __init__(self, node: Node, state: RobotState, mission_state: MissionState,
+                 reporter: Reporter, callback_group=None):
         self._node = node
         self._state = state
         self._mission = mission_state
@@ -31,11 +30,13 @@ class Navigator:
         # /robot_01 ns → /robot_01/navigate_to_pose
         self._nav_client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
 
+        # 작업 실행기 (tote_align + Unity task 서비스 호출)
+        self._executor = ActionExecutor(node, reporter, callback_group)
+
         # 내부 상태
         self._goal_handle = None   # 현재 활성 Nav2 goal
         self._navigating = False   # Nav2 goal 진행 중 여부
         self._working = False      # 작업(PICKUP 등) 진행 중 여부
-        self._work_timer = None    # 작업 완료 타이머
 
         # RViz2 미션 웨이포인트 시각화 (상대 경로 → /robot_XX/mission_waypoints)
         self._marker_pub = node.create_publisher(MarkerArray, 'mission_waypoints', 10)
@@ -227,32 +228,23 @@ class Navigator:
             # 단순 통과 지점 → 즉시 성공 처리
             self._complete_node(ActionResult.SUCCESS)
         else:
-            # PICKUP, DROPOFF, CHARGE 등 → 작업 수행
+            # PICKUP, DROPOFF, RESTOCK, CHARGE 등 → ActionExecutor에 위임
             self._reporter.report_state(CartState.WORKING)
             self._working = True
             self._logger.info(
-                f'[Navigator] 작업 시작 node={node.node_id} action={action} '
-                f'({self.WORK_DURATION}초 소요)'
+                f'[Navigator] 작업 시작 node={node.node_id} action={action}'
             )
-            self._work_timer = self._node.create_timer(
-                self.WORK_DURATION, self._on_work_done, callback_group=None
-            )
+            self._executor.execute(node, self._on_action_done)
 
-    def _on_work_done(self):
-        # 일회성 타이머이므로 즉시 해제
-        if self._work_timer is not None:
-            self._work_timer.cancel()
-            self._node.destroy_timer(self._work_timer)
-            self._work_timer = None
-
+    def _on_action_done(self, result: int):
+        """ActionExecutor 콜백 (별도 스레드에서 호출됨)."""
         self._working = False
-
         node = self._mission.current_node()
         if node is None:
             return
 
-        self._logger.info(f'[Navigator] 작업 완료 node={node.node_id}')
-        self._complete_node(ActionResult.SUCCESS)
+        self._logger.info(f'[Navigator] 작업 완료 node={node.node_id} result={result}')
+        self._complete_node(result)
 
     # ------------------------------------------------------------------
     # 노드 완료 → 다음 노드로 이동
@@ -303,8 +295,4 @@ class Navigator:
             self._goal_handle = None
 
         if self._working:
-            if self._work_timer is not None:
-                self._work_timer.cancel()
-                self._node.destroy_timer(self._work_timer)
-                self._work_timer = None
             self._working = False
