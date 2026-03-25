@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useRef, memo } from 'react'
+import { useState, useRef, memo, useCallback } from 'react'
 import { Canvas, useFrame } from '@react-three/fiber'
 import { MapControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -490,19 +490,29 @@ const TOTE_SPECS: ToteSpec[] = WAREHOUSE_SHELVES.flatMap(({ x, z, color }) =>
   ),
 )
 
-// 미션 상태별 경로 색상
-const PATH_COLOR_BY_STATUS: Record<string, string> = {
-  IN_PROGRESS: '#34D399', // 초록 — 진행 중
-  PENDING:     '#FBBF24', // 노랑 — 대기
+// 로봇별 경로 색상 팔레트 (cart_id 기준 순환)
+const CART_PATH_PALETTE = [
+  '#34D399', // emerald
+  '#60A5FA', // blue
+  '#F472B6', // pink
+  '#FBBF24', // amber
+  '#A78BFA', // violet
+  '#FB923C', // orange
+  '#22D3EE', // cyan
+  '#86EFAC', // light green
+  '#FCA5A5', // light red
+  '#93C5FD', // light blue
+  '#F9A8D4', // light pink
+  '#FDE68A', // light yellow
+]
+function cartPathColor(cartId: number): string {
+  return CART_PATH_PALETTE[(cartId - 1) % CART_PATH_PALETTE.length]
 }
 
-const FactoryScene = memo(function FactoryScene({ robots, selectedIds, onToggle, activePaths }: {
-  robots: Map<number, RobotData>; selectedIds: Set<number>; onToggle: (id: number) => void
-  activePaths: ActiveMissionPath[]
-}) {
+// ── 정적 씬: 마운트 후 리렌더 없음 ──────────────────────────────────────────
+const StaticScene = memo(function StaticScene() {
   return (
     <>
-      {/* 선반이 MeshBasicMaterial 이므로 조명은 로봇 그림자용으로만 */}
       <ambientLight intensity={1.0} />
       <directionalLight
         position={[60, 100, 40]} intensity={0.8} castShadow
@@ -510,23 +520,48 @@ const FactoryScene = memo(function FactoryScene({ robots, selectedIds, onToggle,
         shadow-camera-left={-90}  shadow-camera-right={90}
         shadow-camera-top={50}    shadow-camera-bottom={-50}
       />
-
       <Floor size={300} />
       <FactoryBorder />
-
-      {/* 상단 벽: 외부 경계 북쪽 라인 + 좌·우 상단 코너 벽 */}
-      <Wall length={OB.W}  axis="x" position={[      0, 0, OB.N          ]} windows={20} />
-      <Wall length={50}    axis="z" position={[OB.L,  0, OB.N + 25      ]} windows={4}  />
-      <Wall length={50}    axis="z" position={[OB.R,  0, OB.N + 25      ]} windows={4}  />
-
-      {/* zone_metadata.json 기반 실제 구역 */}
+      <Wall length={OB.W}  axis="x" position={[      0, 0, OB.N     ]} windows={20} />
+      <Wall length={50}    axis="z" position={[OB.L,  0, OB.N + 25  ]} windows={4}  />
+      <Wall length={50}    axis="z" position={[OB.R,  0, OB.N + 25  ]} windows={4}  />
       <WarehouseZones />
-
-      {/* 선반 + 토트 (InstancedMesh — draw calls: 선반 3 + 토트 색상수+1) */}
       <ShelvesInstanced specs={SHELF_SPECS} />
       <TotesInstanced   specs={TOTE_SPECS} />
+    </>
+  )
+})
 
-      {/* 로봇 */}
+// ── 경로 레이어: activePaths 바뀔 때만 리렌더 (폴링 주기 ~3s) ────────────────
+const PathsLayer = memo(function PathsLayer({ activePaths }: { activePaths: ActiveMissionPath[] }) {
+  return (
+    <>
+      {activePaths.map((mp) => {
+        const pts: [number, number, number][] = mp.nodes.map((n) => [
+          n.target_y + 85.772614,
+          0.05,
+          n.target_x + 43.149,
+        ])
+        if (pts.length < 2) return null
+        return (
+          <CartPath
+            key={mp.mission_id}
+            points={pts}
+            color={cartPathColor(mp.cart_id)}
+            dashed={mp.status === 'PENDING'}
+          />
+        )
+      })}
+    </>
+  )
+})
+
+// ── 로봇 레이어: 위치/상태만 실시간 갱신 ───────────────────────────────────────
+const RobotsLayer = memo(function RobotsLayer({ robots, selectedIds, onToggle }: {
+  robots: Map<number, RobotData>; selectedIds: Set<number>; onToggle: (id: number) => void
+}) {
+  return (
+    <>
       {Array.from(robots.values()).map((robot) => (
         <DynamicRobot
           key={robot.id}
@@ -535,23 +570,6 @@ const FactoryScene = memo(function FactoryScene({ robots, selectedIds, onToggle,
           onToggle={() => onToggle(robot.id)}
         />
       ))}
-
-      {/* 활성 미션 경로 */}
-      {activePaths.map((mp) => {
-        const pts: [number, number, number][] = mp.nodes.map((n) => [
-          n.target_y + 85.772614,   // ROS y → Three.js x
-          0.05,                      // 바닥 살짝 위
-          n.target_x + 43.149,       // ROS x → Three.js z
-        ])
-        if (pts.length < 2) return null
-        return (
-          <CartPath
-            key={mp.mission_id}
-            points={pts}
-            color={PATH_COLOR_BY_STATUS[mp.status] ?? '#60A5FA'}
-          />
-        )
-      })}
     </>
   )
 })
@@ -708,13 +726,13 @@ export default function FMSDashboard() {
   // SIM 모드 시 시뮬레이션 데이터, 아닐 때 WebSocket(또는 기본) 데이터
   const robots = simEnabled ? simRobots : wsRobots
 
-  function toggleRobot(id: number) {
+  const toggleRobot = useCallback((id: number) => {
     setSelectedIds((prev) => {
       const next = new Set(prev)
       next.has(id) ? next.delete(id) : next.add(id)
       return next
     })
-  }
+  }, [])
 
   const critCount = apiAlerts.filter((a) => a.severity === 'CRITICAL').length
 
@@ -738,7 +756,9 @@ export default function FMSDashboard() {
           enableRotate={false} enableDamping dampingFactor={0.05}
           target={[0, 0, 0]} minZoom={3} maxZoom={300}
         />
-        <FactoryScene robots={robots} selectedIds={selectedIds} onToggle={toggleRobot} activePaths={activePaths} />
+        <StaticScene />
+        <PathsLayer activePaths={activePaths} />
+        <RobotsLayer robots={robots} selectedIds={selectedIds} onToggle={toggleRobot} />
       </Canvas>
 
       {/* ── 헤더 ── */}
