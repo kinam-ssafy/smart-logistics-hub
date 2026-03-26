@@ -98,10 +98,11 @@ echo "  PID: ${PIDS[-1]}"
 sleep 2  # endpoint 초기화 대기
 
 # -----------------------------------------------------------------
-# 2. Nav2 스택 (로봇별)
+# 2. Nav2 스택 (로봇별, 웨이브 병렬 실행)
 # -----------------------------------------------------------------
 echo ""
-echo "[2/3] Nav2 스택 시작 ($N 대)..."
+WAVE_SIZE=5
+echo "[2/3] Nav2 스택 시작 ($N 대, 웨이브 ${WAVE_SIZE}대씩)..."
 
 for i in $(seq 1 $N); do
     NS=$(printf 'robot_%02d' $i)
@@ -117,23 +118,33 @@ for i in $(seq 1 $N); do
     PIDS+=($!)
     echo "    PID: ${PIDS[-1]}"
 
-    # Nav2 lifecycle 초기화를 위해 약간 대기
-    sleep 3
+    # 웨이브 단위로만 대기 (OS 부하 분산)
+    if (( i % WAVE_SIZE == 0 )); then
+        echo "  --- 웨이브 $(( i / WAVE_SIZE )) 완료, 안정화 대기 (5초) ---"
+        sleep 5
+    fi
 done
+# 마지막 웨이브 잔여분 안정화
+if (( N % WAVE_SIZE != 0 )); then
+    sleep 5
+fi
 
 # -----------------------------------------------------------------
-# 2.5. AMCL 초기 위치 설정 (충전 구역 좌표)
+# 2.5. AMCL 초기 위치 설정 (충전 구역 좌표, 병렬 실행)
 # -----------------------------------------------------------------
 echo ""
-echo "[2.5/3] AMCL 초기 위치 설정 ($N 대)..."
-echo "  Nav2 활성화 대기 (10초)..."
-sleep 10
+echo "[2.5/3] AMCL 초기 위치 설정 ($N 대, 병렬)..."
 
+POSE_PIDS=()
 for i in $(seq 1 $N); do
     NS=$(printf 'robot_%02d' $i)
     echo "  initial_pose [$NS] cart_id=$i 설정 중..."
     ros2 run giraffe_nav2 initial_pose_setter -- --ns $NS --cart-id $i &
-    wait $!
+    POSE_PIDS+=($!)
+done
+# 전체 initial_pose 완료 대기
+for pid in "${POSE_PIDS[@]}"; do
+    wait "$pid" 2>/dev/null || true
 done
 echo "  초기 위치 설정 완료"
 

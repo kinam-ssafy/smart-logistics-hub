@@ -26,19 +26,19 @@ amcl:
     laser_min_range: 0.05
     laser_model_type: "likelihood_field"
     max_beams: 120
-    max_particles: 3000
-    min_particles: 500
+    max_particles: 1000             # [v7] 멀티로봇 최적화 (3000→1000)
+    min_particles: 200              # [v7] 멀티로봇 최적화 (500→200)
     odom_frame_id: "robot_01/odom"
     pf_err: 0.05
     pf_z: 0.99
-    recovery_alpha_fast: 0.1
-    recovery_alpha_slow: 0.001
+    recovery_alpha_fast: 0.0         # [v7] kidnap recovery OFF (DT에서 불필요)
+    recovery_alpha_slow: 0.0         # [v7] kidnap recovery OFF
     resample_interval: 1
     robot_model_type: "nav2_amcl::OmniMotionModel"
     save_pose_rate: 0.5
     sigma_hit: 0.2
     tf_broadcast: true
-    transform_tolerance: 0.5
+    transform_tolerance: 1.0         # [v7] 멀티로봇 TF 지연 허용 (0.5→1.0)
     update_min_a: 0.1
     update_min_d: 0.15
     z_hit: 0.95
@@ -126,7 +126,7 @@ controller_server:
       sim_time: 2.0                   # [v4] 더 먼 미래 시뮬레이션 → 좁은 통로 안전
       linear_granularity: 0.05
       angular_granularity: 0.025
-      transform_tolerance: 0.5
+      transform_tolerance: 1.0         # [v7] 멀티로봇 TF 지연 허용 (0.5→1.0)
       xy_goal_tolerance: 0.25          # [v4] goal checker와 통일
       trans_stopped_velocity: 0.15
       short_circuit_trajectory_evaluation: true
