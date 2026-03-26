@@ -13,9 +13,10 @@ impl CartStateCache {
     }
 
     /// CartStatus를 받아 해당 카트의 캐시를 최신 상태로 덮어씀.
-    /// 이전 state 값을 반환 (첫 수신이면 None).
-    pub fn update(&mut self, status: &CartStatus) -> Option<i32> {
-        let prev = self.entries.get(&status.cart_id).map(|c| c.state);
+    /// (이전 state, 이전 current_mission_id)를 반환 (첫 수신이면 None).
+    pub fn update(&mut self, status: &CartStatus) -> Option<(i32, String)> {
+        let prev = self.entries.get(&status.cart_id)
+            .map(|c| (c.state, c.current_mission_id.clone()));
         self.entries.insert(status.cart_id, CachedCartState::from(status));
         prev
     }
@@ -53,15 +54,16 @@ impl CartStateCache {
         self.entries.get(&cart_id)
     }
 
-    /// IDLE + 배터리 충분 + 미션 없는 카트 중 배터리 최고인 1대 반환.
+    /// IDLE + 배터리 충분한 카트 중 배터리 최고인 1대 반환.
     /// 동일 배터리면 cart_id가 작은 카트 우선.
+    /// current_mission_id는 체크하지 않음 — 카트가 IDLE 상태이면 배정 가능으로 간주.
+    /// (미션 완료 직후 카트가 mission_id를 늦게 클리어하는 타이밍 이슈 방지)
     pub fn find_dispatchable_cart(&self, min_battery: f32) -> Option<i32> {
         use crate::proto::fms_v1::CartState;
         self.entries.iter()
             .filter(|(_, c)| {
                 c.state == CartState::Idle as i32
                     && c.battery_level >= min_battery
-                    && c.current_mission_id.is_empty()
             })
             .max_by(|(id_a, a), (id_b, b)| {
                 a.battery_level.partial_cmp(&b.battery_level)

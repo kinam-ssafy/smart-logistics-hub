@@ -211,7 +211,8 @@ pub async fn build_mission(
 
         nodes.extend(route_to_move_nodes(&route, segment_idx));
 
-        nodes.push(node_builder::build_charge_node(&charge));
+        // 충전 액션 노드 없음 — 로봇이 ActionCharge를 처리하지 않음.
+        // 충전구역 도착 후 IDLE로 대기. dwell 예약만 유지(충돌 회피용).
         let _ = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, CHARGE_DOCK_DWELL);
 
         route_log.push(format!(
