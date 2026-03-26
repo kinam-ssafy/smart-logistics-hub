@@ -52,6 +52,9 @@ pub async fn handle_mission_done(pool: &PgPool, fms: &FmsState, status: &CartSta
     println!("[미션완료] cart={} mission={} (trigger={})",
         status.cart_id, mission_id, trigger);
 
+    // 예약 테이블에서 해당 카트 예약 해제
+    fms.reservations.write().await.release(status.cart_id);
+
     // DB 즉시 UPDATE
     if let Err(e) = sqlx::query(
         "UPDATE missions SET status = 'COMPLETED', completed_at = NOW() WHERE mission_id = $1"

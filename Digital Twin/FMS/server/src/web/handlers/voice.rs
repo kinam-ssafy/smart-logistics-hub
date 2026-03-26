@@ -4,6 +4,42 @@ use sqlx::Row;
 
 use crate::web::state::AppState;
 
+/// POST /api/tts — 음성 큐에 텍스트 추가 + DB 저장
+pub async fn post_tts(
+    State(state): State<AppState>,
+    Json(body): Json<VoiceInput>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let text = body.text.trim().to_string();
+    if text.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+
+    // DB 저장 (실패해도 큐 추가는 진행)
+    if let Err(e) = sqlx::query(
+        "INSERT INTO voice_logs (text) VALUES ($1)",
+    )
+    .bind(&text)
+    .execute(&state.pool)
+    .await
+    {
+        eprintln!("tts voice_log 저장 실패: {e}");
+    }
+
+    // in-memory 큐에 추가
+    state.tts_queue.lock().await.push_back(text.clone());
+
+    Ok(Json(serde_json::json!({ "queued": text })))
+}
+
+/// GET /api/tts/pending — 큐에 쌓인 텍스트 모두 드레인 (라즈베리 파이 폴링용)
+pub async fn get_tts_pending(
+    State(state): State<AppState>,
+) -> Json<Vec<String>> {
+    let mut queue = state.tts_queue.lock().await;
+    let items: Vec<String> = queue.drain(..).collect();
+    Json(items)
+}
+
 #[derive(Deserialize)]
 pub struct VoiceInput {
     pub text: String,
