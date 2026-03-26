@@ -100,7 +100,7 @@ controller_server:
     grid_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      xy_goal_tolerance: 0.15          # [v6] 15cm 정밀 도착
+      xy_goal_tolerance: 0.25          # [v4] 25cm (오버슈팅 방지 + 대형 로봇)
       yaw_goal_tolerance: 3.14         # [v3] 옴니: 차체 회전 없으므로 yaw 무시 (π rad)
 
     FollowPath:
@@ -108,11 +108,11 @@ controller_server:
       debug_trajectory_details: false
       min_vel_x: -1.0                 # [v3] 옴니: 후진 허용
       min_vel_y: -1.0                 # [v3] 옴니: 양방향 횡이동 허용
-      max_vel_x: 1.5                  # [v6] 속도 향상 (1.2→1.5)
-      max_vel_y: 1.5                  # [v6] 속도 향상 (1.2→1.5)
+      max_vel_x: 1.2                  # [v5] 속도 향상 (0.8→1.2)
+      max_vel_y: 1.2                  # [v5] 속도 향상 (0.8→1.2)
       max_vel_theta: 0.0              # [v3] 옴니: 차체 회전 없음
       min_speed_xy: 0.0
-      max_speed_xy: 1.5              # [v6] 속도 향상 (1.2→1.5)
+      max_speed_xy: 1.2              # [v5] 속도 향상 (0.8→1.2)
       min_speed_theta: 0.0
       acc_lim_x: 2.0                  # [v2] 짧은 거리 → 빠른 가감속
       acc_lim_y: 2.0               # [v3] 옴니: 횡방향 가속
@@ -123,11 +123,11 @@ controller_server:
       vx_samples: 9                   # [v3] 옴니: x/y 균등 배분
       vy_samples: 9                   # [v3] 옴니: x/y 균등 배분
       vtheta_samples: 1                # [v3] 옴니: 회전 없으므로 1개면 충분
-      sim_time: 1.5                   # [v6] tolerance 축소에 맞춰 궤적 길이 단축
+      sim_time: 2.0                   # [v4] 더 먼 미래 시뮬레이션 → 좁은 통로 안전
       linear_granularity: 0.05
       angular_granularity: 0.025
       transform_tolerance: 0.5
-      xy_goal_tolerance: 0.15          # [v6] goal checker와 통일
+      xy_goal_tolerance: 0.25          # [v4] goal checker와 통일
       trans_stopped_velocity: 0.15
       short_circuit_trajectory_evaluation: true
       stateful: true
@@ -256,8 +256,8 @@ velocity_smoother:
     smoothing_frequency: 20.0
     scale_velocities: false
     feedback: "OPEN_LOOP"
-    max_velocity: [1.5, 1.5, 0.0]    # [v6] 속도 향상 (1.2→1.5)
-    min_velocity: [-1.5, -1.5, 0.0]  # [v6] 후진도 동일
+    max_velocity: [1.2, 1.2, 0.0]    # [v5] 속도 향상 (0.8→1.2)
+    min_velocity: [-1.2, -1.2, 0.0]  # [v5] 후진도 동일
     max_accel: [2.0, 2.0, 0.0]       # [v3] 옴니: 횡방향 가감속 추가
     max_decel: [-4.0, -4.0, 0.0]      # [v4] 급제동 강화
     odom_topic: "/robot_01/odom"
