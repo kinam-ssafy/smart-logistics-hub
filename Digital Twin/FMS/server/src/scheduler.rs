@@ -80,7 +80,7 @@ pub async fn try_dispatch(
     let cart_id = match fms.carts.read().await.find_dispatchable_cart(MIN_BATTERY) {
         Some(id) => id,
         None => {
-            println!("미션 대기: 가용 카트 없음 (IDLE + 배터리>{}%)", MIN_BATTERY);
+            println!("미션 대기: 가용 카트 없음 (IDLE + 배터리≥{}%)", MIN_BATTERY);
             return;
         }
     };
