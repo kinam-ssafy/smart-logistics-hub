@@ -98,6 +98,10 @@ pub async fn build_mission(
     let graph = &fms.graph;
     let mut table = fms.reservations.write().await;
 
+    // 이전 빌드 시도에서 실패 후 남은 고아 예약 정리
+    // (중간 실패 시 앞 구간 예약이 누수되는 문제 방지)
+    table.release(cart_id);
+
     let mission_id = generate_mission_id(order_id);
     let mut nodes: Vec<MissionNode> = Vec::new();
     let mut t: u32 = fms.now_t(); // 서버 시작 기준 현재 시각
@@ -211,7 +215,8 @@ pub async fn build_mission(
 
         nodes.extend(route_to_move_nodes(&route, segment_idx));
 
-        nodes.push(node_builder::build_charge_node(&charge));
+        // 충전 액션 노드 없음 — 로봇이 ActionCharge를 처리하지 않음.
+        // 충전구역 도착 후 IDLE로 대기. dwell 예약만 유지(충돌 회피용).
         let _ = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, CHARGE_DOCK_DWELL);
 
         route_log.push(format!(

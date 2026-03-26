@@ -5,6 +5,7 @@ import { useState, useCallback } from 'react'
 export interface VoiceLogItem {
   id:         number
   text:       string
+  source:     string
   created_at: string
 }
 
@@ -64,30 +65,33 @@ export function VoiceLogPanel({
       </div>
 
       {/* Log list */}
-      <div className="flex flex-col gap-2 flex-1 overflow-y-auto pr-0.5">
+      <div className="flex flex-col gap-2 overflow-y-auto pr-0.5" style={{ maxHeight: `${maxRows * 56}px` }}>
         {logs.length === 0 && (
           <span className="text-xs text-slate-600 bg-slate-800/60 rounded-md px-2 py-0.5">음성 로그 없음</span>
         )}
-        {logs.slice(0, maxRows).map((log) => (
-          <div
-            key={log.id}
-            className="flex gap-3 items-start rounded-xl border-l-2 border-l-teal-500 px-3 py-2.5 bg-teal-950/30"
-          >
-            <span className="text-[10px] font-bold rounded px-1 py-0.5 flex-shrink-0 mt-0.5 bg-slate-800/60 text-teal-400 tabular-nums leading-none">
-              STT
-            </span>
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <span className="text-xs text-slate-600 ml-auto flex-shrink-0">
-                  {timeAgo(log.created_at)}
-                </span>
+        {logs.map((log) => {
+          const isTts = log.source === 'tts'
+          return (
+            <div
+              key={log.id}
+              className={`flex gap-3 items-start rounded-xl border-l-2 px-3 py-2.5 ${isTts ? 'border-l-violet-500 bg-violet-950/30' : 'border-l-teal-500 bg-teal-950/30'}`}
+            >
+              <span className={`text-[10px] font-bold rounded px-1 py-0.5 flex-shrink-0 mt-0.5 bg-slate-800/60 tabular-nums leading-none ${isTts ? 'text-violet-400' : 'text-teal-400'}`}>
+                {isTts ? 'TTS' : 'STT'}
+              </span>
+              <div className="flex-1 min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-slate-600 ml-auto flex-shrink-0">
+                    {timeAgo(log.created_at)}
+                  </span>
+                </div>
+                <p className={`text-xs mt-1 leading-snug opacity-90 ${isTts ? 'text-violet-300' : 'text-teal-300'}`}>
+                  {log.text}
+                </p>
               </div>
-              <p className="text-xs mt-1 leading-snug text-teal-300 opacity-90">
-                {log.text}
-              </p>
             </div>
-          </div>
-        ))}
+          )
+        })}
       </div>
 
       {/* TTS input */}

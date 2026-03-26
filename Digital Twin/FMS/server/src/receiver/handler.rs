@@ -48,13 +48,23 @@ impl CartStatusHandler {
                 let _ = tx.send(Ok(cmd)).await;
             }
 
-            // 2. 캐시 업데이트 — 단일 write lock으로 이전 상태도 함께 반환
-            let prev_state = fms.carts.write().await.update(&status);
+            // 2. 캐시 업데이트 — 단일 write lock으로 이전 상태/미션ID 반환
+            let prev = fms.carts.write().await.update(&status);
+            let prev_state      = prev.as_ref().map(|(s, _)| *s);
+            let prev_mission_id = prev.as_ref().map(|(_, m)| m.as_str()).unwrap_or("");
 
-            // 3. IDLE 전환 감지 → 대기 주문 디스패치 시도
-            if status.state == CartState::Idle as i32
-                && prev_state.map_or(true, |s| s != CartState::Idle as i32)
-            {
+            // 3. 디스패치 트리거 조건:
+            //   a) 다른 상태 → IDLE 전환
+            //   b) 이미 IDLE인데 current_mission_id가 비워짐
+            //      (미션 완료 직후 카트가 IDLE + 미션ID 동시에 보내다가
+            //       다음 tick에 미션ID를 지우는 타이밍 이슈 보완)
+            let became_idle = status.state == CartState::Idle as i32
+                && prev_state.map_or(true, |s| s != CartState::Idle as i32);
+            let mission_cleared = status.state == CartState::Idle as i32
+                && status.current_mission_id.is_empty()
+                && !prev_mission_id.is_empty();
+
+            if became_idle || mission_cleared {
                 if let Some(ref r) = router {
                     let pool2 = pool.clone();
                     let fms2 = fms.clone();
