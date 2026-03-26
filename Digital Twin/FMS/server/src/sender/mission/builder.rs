@@ -98,6 +98,10 @@ pub async fn build_mission(
     let graph = &fms.graph;
     let mut table = fms.reservations.write().await;
 
+    // 이전 빌드 시도에서 실패 후 남은 고아 예약 정리
+    // (중간 실패 시 앞 구간 예약이 누수되는 문제 방지)
+    table.release(cart_id);
+
     let mission_id = generate_mission_id(order_id);
     let mut nodes: Vec<MissionNode> = Vec::new();
     let mut t: u32 = fms.now_t(); // 서버 시작 기준 현재 시각
