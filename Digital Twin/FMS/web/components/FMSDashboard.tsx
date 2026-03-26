@@ -850,7 +850,8 @@ export default function FMSDashboard() {
                     logs={voiceLogs}
                     maxRows={8}
                     onTTS={async (text) => {
-                      const res = await fetch('/api/tts', {
+                      const api = process.env.NEXT_PUBLIC_FMS_API_URL ?? ''
+                      const res = await fetch(`${api}/api/tts`, {
                         method:  'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body:    JSON.stringify({ text }),
