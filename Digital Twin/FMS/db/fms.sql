@@ -443,6 +443,7 @@ CREATE INDEX idx_cart_status_log_recorded_at ON cart_status_log (recorded_at);
 CREATE TABLE IF NOT EXISTS voice_logs (
     id          SERIAL PRIMARY KEY,
     text        TEXT NOT NULL,
+    source      VARCHAR(10) NOT NULL DEFAULT 'stt',
     created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

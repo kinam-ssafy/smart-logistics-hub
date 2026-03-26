@@ -16,7 +16,7 @@ pub async fn post_tts(
 
     // DB 저장 (실패해도 큐 추가는 진행)
     if let Err(e) = sqlx::query(
-        "INSERT INTO voice_logs (text) VALUES ($1)",
+        "INSERT INTO voice_logs (text, source) VALUES ($1, 'tts')",
     )
     .bind(&text)
     .execute(&state.pool)
@@ -49,6 +49,7 @@ pub struct VoiceInput {
 pub struct VoiceLog {
     pub id: i32,
     pub text: String,
+    pub source: String,
     pub created_at: String,
 }
 
@@ -58,7 +59,7 @@ pub async fn post_voice(
     Json(body): Json<VoiceInput>,
 ) -> Result<Json<VoiceLog>, StatusCode> {
     let row = sqlx::query(
-        "INSERT INTO voice_logs (text) VALUES ($1) RETURNING id, text, created_at::text",
+        "INSERT INTO voice_logs (text, source) VALUES ($1, 'stt') RETURNING id, text, source, created_at::text",
     )
     .bind(&body.text)
     .fetch_one(&state.pool)
@@ -71,6 +72,7 @@ pub async fn post_voice(
     Ok(Json(VoiceLog {
         id: row.get("id"),
         text: row.get("text"),
+        source: row.get("source"),
         created_at: row.get("created_at"),
     }))
 }
@@ -80,7 +82,7 @@ pub async fn get_voice_logs(
     State(state): State<AppState>,
 ) -> Result<Json<Vec<VoiceLog>>, StatusCode> {
     let rows = sqlx::query(
-        "SELECT id, text, created_at::text FROM voice_logs ORDER BY created_at DESC LIMIT 50",
+        "SELECT id, text, source, created_at::text FROM voice_logs ORDER BY created_at DESC LIMIT 50",
     )
     .fetch_all(&state.pool)
     .await
@@ -94,6 +96,7 @@ pub async fn get_voice_logs(
         .map(|r| VoiceLog {
             id: r.get("id"),
             text: r.get("text"),
+            source: r.get("source"),
             created_at: r.get("created_at"),
         })
         .collect();
