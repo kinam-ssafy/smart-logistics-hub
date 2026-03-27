@@ -151,9 +151,9 @@ class LogisticsTaskSequencer(Node):
         self.declare_parameter('tier_heights', [0.675, 1.593, 2.5, 3.5, 4.4])
         self.declare_parameter('slot_carriage_world_offset', 0.48)
         self.declare_parameter('target_tier', 2)
-        self.declare_parameter('slide_extension', 1.8)   # C# slideExtensionLeft=1.2
-        self.declare_parameter('approach_height', 1.8)   # C# approachHeight=1.5 (slot 기준 상대높이)
-        self.declare_parameter('place_height', 1.0)      # slot 기준 물건 놓는 높이
+        self.declare_parameter('slide_extension', 1.74)  # 실제 관절 리밋 ~1.738
+        self.declare_parameter('approach_height', 2.0)   # C# approachHeight=1.5 (slot 기준 상대높이)
+        self.declare_parameter('place_height', 1.7)      # slot 기준 물건 놓는 높이
         # ── 기본 그리퍼 각도 (카메라 감지 실패 시 사용) ──
         self.declare_parameter('gripper_open_angle_deg', 60.0)   # 기본 open 각도 (deg). 물체 폭 모를 때
         self.declare_parameter('gripper_close_angle_deg', 5.0)   # 기본 close 각도 (deg). 물체 폭 모를 때
@@ -600,6 +600,13 @@ class LogisticsTaskSequencer(Node):
 
             # 디버그용 저장 (IK→월드 역변환에 사용)
             self._last_pivot = (px, py, pz)
+
+            # wrist_roll 실제 월드 좌표 (C# 디버깅 빌드에서만 존재)
+            if 'tx' in data:
+                tx, ty, tz = data['tx'], data['ty'], data['tz']
+                self._last_tip_world = (tx, ty, tz)
+                self.get_logger().info(
+                    f"[TOTE_QUERY] wrist_roll world=({tx:.3f},{ty:.3f},{tz:.3f})")
             self._last_right = (rx, ry, rz)
             self._last_forward = (fx, fy, fz)
 
@@ -1732,7 +1739,7 @@ class LogisticsTaskSequencer(Node):
                 self._send_tote_grip('release_item')
                 time.sleep(0.3)
 
-                place_open = getattr(self, '_last_open_angle', self.grip_open)
+                place_open = self.grip_open  # 항상 최대(60°)로 열어서 확실히 놓기
                 self._set_target(
                     gripper_right=place_open,
                     gripper_left=-place_open,
@@ -2192,20 +2199,29 @@ class LogisticsTaskSequencer(Node):
             f"elbow={math.degrees(self.current_joints[ARM_ELBOW]):.1f}° "
             f"→ FK pos=({actual_x:.3f}, {actual_z:.3f})")
 
-        # ── 디버그: FK 결과를 월드 좌표로 역변환 → 물체 월드 좌표와 비교 ──
-        if hasattr(self, '_last_pivot') and hasattr(self, '_last_obj_world'):
+        # ── 디버그: IK_APPROACH 도착 후 재쿼리 → 실제 wrist_roll 위치 비교 ──
+        self._query_tote_objects(timeout=3.0)  # 재쿼리 (tip 위치 갱신)
+        if hasattr(self, '_last_tip_world') and hasattr(self, '_last_obj_world'):
+            tw_x, tw_y, tw_z = self._last_tip_world
+            ow_x, ow_y, ow_z = self._last_obj_world
+            dx, dz = tw_x - ow_x, tw_z - ow_z
+            dist_xz = math.sqrt(dx**2 + dz**2)
+            self.get_logger().info(
+                f"[PICK_DEBUG] ★ ACTUAL tip=({tw_x:.3f},{tw_y:.3f},{tw_z:.3f}) "
+                f"object=({ow_x:.3f},{ow_y:.3f},{ow_z:.3f}) "
+                f"XZ_diff=({dx:.3f},{dz:.3f}) dist={dist_xz*100:.1f}cm")
+        elif hasattr(self, '_last_obj_world'):
+            # tip 없으면 FK 기반 (이론값)
             px, py, pz = self._last_pivot
             rx, ry, rz = self._last_right
             fx, fy, fz = self._last_forward
-            # gripper world = pivot + FK_x * right + FK_z * forward
             gw_x = px + actual_x * rx + actual_z * fx
-            gw_y = py + actual_x * ry + actual_z * fy
             gw_z = pz + actual_x * rz + actual_z * fz
             ow_x, ow_y, ow_z = self._last_obj_world
             self.get_logger().info(
-                f"[PICK_DEBUG] gripper world=({gw_x:.3f},{gw_y:.3f},{gw_z:.3f}) "
-                f"object world=({ow_x:.3f},{ow_y:.3f},{ow_z:.3f}) "
-                f"diff=({gw_x-ow_x:.3f},{gw_y-ow_y:.3f},{gw_z-ow_z:.3f})")
+                f"[PICK_DEBUG] FK-based(이론) gripper=({gw_x:.3f},_,{gw_z:.3f}) "
+                f"object=({ow_x:.3f},_,{ow_z:.3f}) "
+                f"diff=({gw_x-ow_x:.3f},{gw_z-ow_z:.3f})")
 
         # 8. 하강
         self._set_state(TaskState.LOWER_TO_PICK)
