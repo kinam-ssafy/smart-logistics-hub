@@ -42,10 +42,12 @@ class ToteAlignNode(Node):
         self.declare_parameter('robot_namespace', 'robot_01')
         self.declare_parameter('kp', 0.002)            # pixel → m/s 변환 게인
         self.declare_parameter('max_speed', 0.12)       # 미세 이동 최대 속도 (m/s)
-        self.declare_parameter('pixel_threshold', 15)   # 수렴 판정 (px)
-        self.declare_parameter('timeout_sec', 10.0)     # 정렬 타임아웃
-        self.declare_parameter('settle_count', 3)       # N프레임 연속 수렴 시 완료
+        self.declare_parameter('pixel_threshold', 25)    # 수렴 판정 (px) — 15→25 완화
+        self.declare_parameter('timeout_sec', 20.0)     # 정렬 타임아웃 — 10→20초
+        self.declare_parameter('settle_count', 2)       # N프레임 연속 수렴 시 완료 — 3→2
         self.declare_parameter('target_offset_px', 140)   # slide 오프셋 보정 (양수=오른쪽)
+        self.declare_parameter('miss_tolerance', 3)      # 마커 미감지 허용 연속 프레임 수
+        self.declare_parameter('ema_alpha', 0.4)        # 마커 위치 EMA 필터 계수 (0~1, 작을수록 안정)
 
         self.ns = self.get_parameter('robot_namespace').value
         self.kp = self.get_parameter('kp').value
@@ -54,6 +56,8 @@ class ToteAlignNode(Node):
         self.timeout = self.get_parameter('timeout_sec').value
         self.settle_target = self.get_parameter('settle_count').value
         self.target_offset_px = self.get_parameter('target_offset_px').value
+        self.miss_tolerance = self.get_parameter('miss_tolerance').value
+        self.ema_alpha = self.get_parameter('ema_alpha').value
 
         # ── State ──
         self.latest_image = None
@@ -294,7 +298,9 @@ class ToteAlignNode(Node):
 
         # 2. 서보 루프
         settle = 0
+        miss_count = 0         # 연속 미감지 카운터
         locked_target = None   # 첫 프레임에서 잡은 타겟 위치 (이후 추적용)
+        ema_x = None           # EMA 필터된 마커 x 좌표
         t_start = time.time()
 
         while time.time() - t_start < self.timeout:
@@ -310,13 +316,23 @@ class ToteAlignNode(Node):
             centers = self._detect_markers(image)
 
             if not centers:
-                self.cmd_vel_pub.publish(Twist())
-                settle = 0
-                self.get_logger().warn(
-                    f'No markers detected (frame {h}x{w}, '
-                    f'elapsed={time.time()-t_start:.1f}s)')
+                miss_count += 1
+                # miss_tolerance 이내면 settle 유지, 이전 속도도 유지
+                if miss_count <= self.miss_tolerance:
+                    self.get_logger().warn(
+                        f'No markers detected ({miss_count}/{self.miss_tolerance} miss, '
+                        f'settle={settle}, elapsed={time.time()-t_start:.1f}s)')
+                else:
+                    # 허용 초과 → settle 리셋, 정지
+                    self.cmd_vel_pub.publish(Twist())
+                    settle = 0
+                    self.get_logger().warn(
+                        f'No markers detected (miss>{self.miss_tolerance}, '
+                        f'settle reset, elapsed={time.time()-t_start:.1f}s)')
                 time.sleep(0.1)
                 continue
+
+            miss_count = 0  # 감지 성공 → 미감지 카운터 리셋
 
             # 첫 프레임: 화면 중앙 nearest → 타겟 락온
             # 이후: 이전 타겟 위치에 가장 가까운 마커 추적
@@ -331,13 +347,20 @@ class ToteAlignNode(Node):
             if target is None:
                 continue
 
+            # EMA 필터: 마커 위치 안정화 (44~117px 변동 → 수렴 가능하게)
+            raw_x = target[0]
+            if ema_x is None:
+                ema_x = raw_x
+            else:
+                ema_x = self.ema_alpha * raw_x + (1.0 - self.ema_alpha) * ema_x
+
             # slide 오프셋 반영: 타겟 = 이미지 중앙 + offset
             target_x = w / 2.0 + self.target_offset_px
-            error_x = target[0] - target_x
+            error_x = ema_x - target_x
 
             self.get_logger().info(
-                f'error_x={error_x:+.1f}px  '
-                f'({len(centers)} markers detected)')
+                f'error_x={error_x:+.1f}px (raw={raw_x:.0f} ema={ema_x:.0f})  '
+                f'({len(centers)} markers, settle={settle})')
 
             # 수렴 판정
             if abs(error_x) < self.pixel_threshold:

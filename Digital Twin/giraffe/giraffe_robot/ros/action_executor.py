@@ -85,14 +85,14 @@ class ActionExecutor:
     # ------------------------------------------------------------------
 
     def _do_pickup(self, node_id):
-        # 1. 토트 미세정렬
-        ok, msg = self._call_service(self._align_client, 'tote_align', timeout=15.0)
+        # 1. 토트 미세정렬 (실패해도 pick 시도 — non-fatal)
+        ok, msg = self._call_service(self._align_client, 'tote_align', timeout=30.0)
         if not ok:
-            self._logger.warn(f'[ActionExecutor] 정렬 실패: {msg}')
-            return ActionResult.PICKUP_FAILED
+            self._logger.warn(
+                f'[ActionExecutor] 정렬 실패 (non-fatal, pick 시도 계속): {msg}')
 
-        # 2. 슬라이드+그립 (Unity)
-        ok, msg = self._call_service(self._pickup_client, 'task_pickup', timeout=30.0)
+        # 2. 슬라이드+그립 (Unity) — 시퀀서 내부 타임아웃 120초에 맞춤
+        ok, msg = self._call_service(self._pickup_client, 'task_pickup', timeout=150.0)
         if not ok:
             self._logger.warn(f'[ActionExecutor] 픽업 실패: {msg}')
             return ActionResult.PICKUP_FAILED
@@ -108,13 +108,13 @@ class ActionExecutor:
 
     def _do_restock(self, node_id):
         # 1. 토트 미세정렬
-        ok, msg = self._call_service(self._align_client, 'tote_align', timeout=15.0)
+        ok, msg = self._call_service(self._align_client, 'tote_align', timeout=30.0)
         if not ok:
             self._logger.warn(f'[ActionExecutor] 정렬 실패: {msg}')
             return ActionResult.FAILED_GENERIC
 
         # 2. 슬라이드+릴리즈 (Unity)
-        ok, msg = self._call_service(self._restock_client, 'task_restock', timeout=30.0)
+        ok, msg = self._call_service(self._restock_client, 'task_restock', timeout=60.0)
         if not ok:
             self._logger.warn(f'[ActionExecutor] 재입고 실패: {msg}')
             return ActionResult.FAILED_GENERIC
@@ -126,16 +126,27 @@ class ActionExecutor:
     # ------------------------------------------------------------------
 
     def _call_service(self, client, name, timeout=15.0):
-        """서비스 호출. (success, message) 튜플 반환."""
+        """서비스 호출. (success, message) 튜플 반환.
+
+        NOTE: rclpy.spin_until_future_complete를 daemon thread에서 호출하면
+        메인 executor와 충돌하여 데드락 발생. polling 방식으로 대체.
+        """
         if not client.wait_for_service(timeout_sec=5.0):
             return False, f'{name} service not available'
 
         self._logger.info(f'[ActionExecutor] → {name} 호출')
         future = client.call_async(Trigger.Request())
-        rclpy.spin_until_future_complete(self._node, future, timeout_sec=timeout)
+
+        # polling 방식: daemon thread에서 안전하게 future 완료 대기
+        t0 = time.time()
+        while not future.done():
+            if time.time() - t0 > timeout:
+                future.cancel()
+                return False, f'{name} timeout ({timeout}s)'
+            time.sleep(0.1)
 
         if future.result() is None:
-            return False, f'{name} timeout ({timeout}s)'
+            return False, f'{name} returned None'
 
         resp = future.result()
         self._logger.info(f'[ActionExecutor] ← {name}: success={resp.success} msg={resp.message}')
