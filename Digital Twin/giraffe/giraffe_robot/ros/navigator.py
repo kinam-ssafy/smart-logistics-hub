@@ -222,6 +222,18 @@ class Navigator:
         if node is None:
             return
 
+        # 실제 도착 검증 — Nav2가 TF 에러로 거짓 성공을 반환하는 경우 방지
+        dx = self._state.x - float(node.target_x)
+        dy = self._state.y - float(node.target_y)
+        dist = math.sqrt(dx * dx + dy * dy)
+
+        if dist > 1.0:
+            self._logger.warn(
+                f'[Navigator] 거짓 도착 감지 node={node.node_id} '
+                f'dist={dist:.2f}m — 재시도')
+            self._send_nav_goal(node)
+            return
+
         action = node.action
 
         if action == ActionType.NONE:
