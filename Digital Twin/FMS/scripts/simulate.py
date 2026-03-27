@@ -117,13 +117,20 @@ def confirm(params: dict) -> bool:
 
 # ── 핵심 로직 ───────────────────────────────────────
 
-def load_item_ids(conn) -> list[int]:
-    """items 테이블에서 전체 item_id 목록 조회"""
+def load_item_ids(conn, categories: list[str] | None = None) -> list[int]:
+    """items 테이블에서 item_id 목록 조회. categories 지정 시 해당 카테고리만 필터링."""
     with conn.cursor() as cur:
-        cur.execute("SELECT item_id FROM items")
+        if categories:
+            cur.execute(
+                "SELECT item_id FROM items WHERE category_code = ANY(%s)",
+                (categories,),
+            )
+        else:
+            cur.execute("SELECT item_id FROM items")
         rows = cur.fetchall()
     if not rows:
-        raise RuntimeError("items 테이블이 비어있습니다. 초기 데이터를 먼저 넣어주세요.")
+        cat_str = ", ".join(categories) if categories else "전체"
+        raise RuntimeError(f"items 테이블이 비어있습니다 (카테고리: {cat_str}).")
     return [r[0] for r in rows]
 
 
@@ -285,7 +292,7 @@ def main():
     # ── 3. DB 연결 + items 로드 ──
     _conn = psycopg2.connect(DB_DSN)
     try:
-        item_ids = load_item_ids(_conn)
+        item_ids = load_item_ids(_conn, categories=["E", "F"])
         print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료")
 
         # ── 4. 세션 생성 ──

@@ -219,10 +219,10 @@ namespace GiraffeBot.ROS2
 
             foreach (var child in activeChildren)
             {
-                Vector3 wp = child.position + correction;
-
                 Renderer rend = child.GetComponentInChildren<Renderer>();
                 Vector3 size = rend != null ? rend.bounds.size : Vector3.one * 0.05f;
+                // bounds.center = 실제 시각적 중심 (transform.position은 모델 pivot이라 오차 발생)
+                Vector3 wp = rend != null ? rend.bounds.center : child.position + correction;
 
                 // 진단: 이 아이템의 피벗 기준 IK 좌표
                 Vector3 d = wp - pivotPos;
