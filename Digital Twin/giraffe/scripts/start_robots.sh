@@ -6,12 +6,14 @@
 # 예:     ./scripts/start_robots.sh 5
 #         ./scripts/start_robots.sh 3 --rviz        # 첫 번째 로봇에 RViz 활성화
 #         ./scripts/start_robots.sh 1 --nav2-only    # Nav2만 실행 (giraffe_robot 제외)
+#         ./scripts/start_robots.sh 1 --no-arm       # 팔 제어 노드 제외
 #
 # 실행 순서:
 #   1. ROS-TCP-Endpoint (Unity ↔ ROS2 브릿지, 1개)
 #   2. Nav2 스택 (로봇별 네임스페이스, robot_01 ~ robot_N)
 #   2.5. AMCL 초기 위치 설정 (로봇별 충전 구역 좌표)
 #   3. giraffe_robot (FMS gRPC 연동, cart_id 1 ~ N)
+#   4. tote_align_node + logistics_task_sequencer (로봇별)
 #
 # 네임스페이스 형식: robot_01, robot_02, ... robot_50
 #   - Unity GiraffeBotSensorManager.robotNamespace 와 일치
@@ -24,13 +26,15 @@ set -e
 N=${1:-1}
 ENABLE_RVIZ=false
 NAV2_ONLY=false
+NO_ARM=false
 
 # 옵션 파싱
 shift || true
 for arg in "$@"; do
     case $arg in
-        --rviz)     ENABLE_RVIZ=true ;;
+        --rviz)      ENABLE_RVIZ=true ;;
         --nav2-only) NAV2_ONLY=true ;;
+        --no-arm)    NO_ARM=true ;;
     esac
 done
 
@@ -169,6 +173,31 @@ if [[ "$NAV2_ONLY" == "false" ]]; then
 else
     echo ""
     echo "[3/3] --nav2-only 모드: giraffe_robot 건너뜀"
+fi
+
+# -----------------------------------------------------------------
+# 4. 팔 제어 노드: tote_align + logistics_task_sequencer (로봇별)
+# -----------------------------------------------------------------
+if [[ "$NAV2_ONLY" == "false" && "$NO_ARM" == "false" ]]; then
+    echo ""
+    echo "[4] 팔 제어 노드 시작 ($N 대)..."
+
+    for i in $(seq 1 $N); do
+        NS=$(printf 'robot_%02d' $i)
+
+        python3 "$PACKAGE_DIR/giraffe_robot/ros/tote_align_node.py" \
+            --ros-args -p robot_namespace:=$NS &
+        PIDS+=($!)
+        echo "  tote_align [$NS] (PID: ${PIDS[-1]})"
+
+        python3 "$PACKAGE_DIR/giraffe_robot/ros/logistics_task_sequencer.py" \
+            --ros-args -p robot_namespace:=$NS &
+        PIDS+=($!)
+        echo "  sequencer  [$NS] (PID: ${PIDS[-1]})"
+    done
+else
+    echo ""
+    echo "[4] 팔 제어 노드 건너뜀 (--nav2-only 또는 --no-arm)"
 fi
 
 echo ""
