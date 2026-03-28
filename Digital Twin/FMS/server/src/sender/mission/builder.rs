@@ -18,31 +18,30 @@ fn generate_mission_id(order_id: i32) -> String {
 /// 세 점 A(last kept) → B(current) → C(next)의 외적(cross product z성분)이 0이면
 /// B는 A→C 직선 위에 있으므로 제거한다.
 /// ReservationTable은 원본 전체 경로를 사용하므로 충돌 회피 로직에는 영향 없음.
-fn compress_waypoints(pts: &[(f64, f64, u32)]) -> Vec<(f64, f64, u32)> {
-    if pts.len() <= 2 {
-        return pts.to_vec();
-    }
-    let mut out = vec![pts[0]];
-    for i in 1..pts.len() - 1 {
-        let (ax, ay, _) = *out.last().unwrap();
-        let (bx, by, _) = pts[i];
-        let (cx, cy, _) = pts[i + 1];
-        // AB × AC (z성분): 0이면 A·B·C 공선 → B 제거
-        let cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
-        if cross.abs() > 1e-6 {
-            out.push(pts[i]);
-        }
-    }
-    out.push(*pts.last().unwrap());
-    out
-}
+// fn compress_waypoints(pts: &[(f64, f64, u32)]) -> Vec<(f64, f64, u32)> {
+//     if pts.len() <= 2 {
+//         return pts.to_vec();
+//     }
+//     let mut out = vec![pts[0]];
+//     for i in 1..pts.len() - 1 {
+//         let (ax, ay, _) = *out.last().unwrap();
+//         let (bx, by, _) = pts[i];
+//         let (cx, cy, _) = pts[i + 1];
+//         // AB × AC (z성분): 0이면 A·B·C 공선 → B 제거
+//         let cross = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+//         if cross.abs() > 1e-6 {
+//             out.push(pts[i]);
+//         }
+//     }
+//     out.push(*pts.last().unwrap());
+//     out
+// }
 
 /// 경로 계획 결과를 ACTION_NONE 이동 노드들로 변환
 /// 시작점(=이전 노드 위치)은 제외, 중간~도착 웨이포인트만 포함
 /// 직선 구간은 compress_waypoints로 압축 후 전달
 fn route_to_move_nodes(route: &PlannedRoute, base_index: usize) -> Vec<MissionNode> {
-    let compressed = compress_waypoints(&route.waypoints);
-    compressed.iter().skip(1).enumerate().map(|(i, &(x, y, _t))| {
+    route.waypoints.iter().skip(1).enumerate().map(|(i, &(x, y, _t))| {
         MissionNode {
             node_id: format!("move_{}_{}", base_index, i),
             target_x: x as f32,
