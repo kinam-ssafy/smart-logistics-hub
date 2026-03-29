@@ -40,6 +40,7 @@ namespace GiraffeBot.ROS2
         Rigidbody attachedRb;
         bool attachedWasKinematic;
         Vector3 attachOffset;
+        Quaternion attachRotOffset;
         Collider[] attachedItemColliders;
 
         // ── 직전 release 아이템 참조 (clear_gripper용) ──
@@ -302,9 +303,10 @@ namespace GiraffeBot.ROS2
 
         void LateUpdate()
         {
-            // 접착된 아이템 위치 추적
+            // 접착된 아이템 위치+회전 추적
             if (attachedItem == null) return;
-            attachedItem.position = gripperTip.position + attachOffset;
+            attachedItem.position = gripperTip.position + gripperTip.rotation * attachOffset;
+            attachedItem.rotation = gripperTip.rotation * attachRotOffset;
         }
 
         void AttachNearestItem()
@@ -361,7 +363,8 @@ namespace GiraffeBot.ROS2
                 attachedWasKinematic = attachedRb.isKinematic;
                 attachedRb.isKinematic = true;
             }
-            attachOffset = best.position - gripperTip.position;
+            attachOffset = Quaternion.Inverse(gripperTip.rotation) * (best.position - gripperTip.position);
+            attachRotOffset = Quaternion.Inverse(gripperTip.rotation) * best.rotation;
 
             // 접착 중 아이템 콜라이더 비활성화 (모든 물리충돌 차단)
             attachedItemColliders = best.GetComponentsInChildren<Collider>();
