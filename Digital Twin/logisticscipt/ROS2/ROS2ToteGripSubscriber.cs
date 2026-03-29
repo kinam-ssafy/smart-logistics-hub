@@ -372,6 +372,24 @@ namespace GiraffeBot.ROS2
                 foreach (var col in attachedItemColliders)
                     if (col != null) col.enabled = true;
             }
+
+            // ★ 그리퍼 ↔ 아이템 충돌 무시 (끼임 방지)
+            Collider[] gripperColliders = gripperTip.GetComponentsInChildren<Collider>();
+            if (attachedItemColliders != null)
+            {
+                foreach (var itemCol in attachedItemColliders)
+                {
+                    if (itemCol == null) continue;
+                    foreach (var gripCol in gripperColliders)
+                    {
+                        if (gripCol == null) continue;
+                        Physics.IgnoreCollision(itemCol, gripCol, true);
+                    }
+                }
+            }
+
+            // 복구용 참조 저장
+            Collider[] savedItemColliders = attachedItemColliders;
             attachedItemColliders = null;
 
             // 토트 계층에서 분리 → 월드 루트로 이동 (토트 반납 시 같이 안 움직이게)
@@ -384,7 +402,29 @@ namespace GiraffeBot.ROS2
             attachedItem = null;
             attachedRb = null;
 
-            Debug.Log($"[ToteGripSub] Released '{itemName}' (detached from tote)");
+            Debug.Log($"[ToteGripSub] Released '{itemName}' (gripper collision ignored)");
+
+            // 2초 후 충돌 복구 (그리퍼 열기 + 낙하 완료 대기)
+            StartCoroutine(RestoreCollision(savedItemColliders, gripperColliders, itemName));
+        }
+
+        System.Collections.IEnumerator RestoreCollision(
+            Collider[] itemColliders, Collider[] gripColliders, string itemName)
+        {
+            yield return new WaitForSeconds(2.0f);
+
+            if (itemColliders == null || gripColliders == null) yield break;
+
+            foreach (var itemCol in itemColliders)
+            {
+                if (itemCol == null) continue;
+                foreach (var gripCol in gripColliders)
+                {
+                    if (gripCol == null) continue;
+                    Physics.IgnoreCollision(itemCol, gripCol, false);
+                }
+            }
+            Debug.Log($"[ToteGripSub] Collision restored for '{itemName}'");
         }
 
         void PublishResponse(string json)

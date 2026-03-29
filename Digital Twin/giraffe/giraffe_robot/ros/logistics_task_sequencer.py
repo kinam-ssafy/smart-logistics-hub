@@ -147,7 +147,7 @@ class LogisticsTaskSequencer(Node):
         # ── 기존 Parameters ──
         self.declare_parameter('robot_namespace', 'robot_01')
         self.declare_parameter('publish_rate', 10.0)
-        self.declare_parameter('position_threshold', 0.035)   # ~2° revolute / 3.5cm prismatic
+        self.declare_parameter('position_threshold', 0.1)     # ~5.7° revolute / 10cm prismatic
         self.declare_parameter('tier_heights', [0.675, 1.593, 2.5, 3.3, 4.2])
         self.declare_parameter('slot_carriage_world_offset', 0.48)
         # ── 각 층별 slot_carriage 정확한 값 (직접 캘리브레이션) ──

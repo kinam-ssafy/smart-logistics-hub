@@ -273,6 +273,34 @@ class ToteAlignNode(Node):
     # =================================================================
 
     def _run_alignment(self):
+        # ── Phase 1: 하드코딩 좌측 이동 (카메라 없이) ──
+        MOVE_SPEED = -0.08   # linear.y 음수 = 왼쪽
+        MOVE_DURATION = 1.0  # 1초간 이동
+
+        self.get_logger().info(
+            f'[ToteAlign] Phase1: 하드코딩 좌측 이동 speed={MOVE_SPEED} duration={MOVE_DURATION}s')
+
+        twist = Twist()
+        twist.linear.y = MOVE_SPEED
+        t0 = time.time()
+        while time.time() - t0 < MOVE_DURATION:
+            self.cmd_vel_pub.publish(twist)
+            time.sleep(0.05)
+
+        self.cmd_vel_pub.publish(Twist())  # 정지
+        self.get_logger().info('[ToteAlign] Phase1 완료')
+
+        # ── Phase 2: 카메라 기반 미세 정렬 (선택적) ──
+        # ok, msg = self._run_camera_alignment()
+        # if ok:
+        #     return True, f'Camera aligned: {msg}'
+        # self.get_logger().warn(f'[ToteAlign] 카메라 정렬 실패 ({msg}), Phase1 이동만으로 진행')
+        # return True, f'Hardcoded move done (camera failed: {msg})'
+
+        return True, 'Hardcoded left move done'
+
+    def _run_camera_alignment(self):
+        """카메라 기반 마커 정렬 (Phase 2)"""
         # 1. 첫 프레임 대기 (카메라는 Unity에서 기본 ON)
         self.latest_image = None
         # self._set_camera(True)  # 기본 ON이므로 스킵
