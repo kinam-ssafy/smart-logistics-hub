@@ -117,6 +117,50 @@ def confirm(params: dict) -> bool:
 
 # ── 핵심 로직 ───────────────────────────────────────
 
+def load_shelf_items(conn, category_code: str) -> dict[int, list[int]]:
+    """카테고리 내 선반번호 → item_id 목록 매핑 반환"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT shelf_number, item_id FROM items "
+            "WHERE category_code = %s ORDER BY shelf_number, item_id",
+            (category_code,),
+        )
+        rows = cur.fetchall()
+    result: dict[int, list[int]] = {}
+    for shelf_num, item_id in rows:
+        result.setdefault(shelf_num, []).append(item_id)
+    return result
+
+
+def ask_first_order_shelf(conn) -> list[int] | None:
+    """보라색 토트(F 카테고리) 선반 선택 — 선택한 선반의 item_id 목록 반환.
+    Enter 건너뛰면 None 반환 (랜덤 처리)."""
+    shelf_items = load_shelf_items(conn, "F")
+    if not shelf_items:
+        return None
+
+    shelf_nums = sorted(shelf_items.keys())
+    print("\n[첫 번째 주문] 보라색 토트(F) 선반을 선택하세요. (Enter = 랜덤)")
+    for i, sn in enumerate(shelf_nums, 1):
+        print(f"  {i:2d}. F-{sn:02d}  ({len(shelf_items[sn])}종)")
+
+    raw = input(f"  번호 입력 (1~{len(shelf_nums)}): ").strip()
+    if not raw:
+        return None
+    try:
+        idx = int(raw) - 1
+        if 0 <= idx < len(shelf_nums):
+            chosen = shelf_nums[idx]
+            print(f"  → F-{chosen:02d} 선택됨")
+            return shelf_items[chosen]
+        else:
+            print("  범위 초과, 랜덤 처리")
+            return None
+    except ValueError:
+        print("  숫자가 아님, 랜덤 처리")
+        return None
+
+
 def load_item_ids(conn, categories: list[str] | None = None) -> list[int]:
     """items 테이블에서 item_id 목록 조회. categories 지정 시 해당 카테고리만 필터링."""
     with conn.cursor() as cur:
@@ -295,6 +339,9 @@ def main():
         item_ids = load_item_ids(_conn)
         print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료")
 
+        # 첫 번째 주문용 선반 선택 (보라색 토트 F)
+        first_order_items = ask_first_order_shelf(_conn)
+
         # ── 4. 세션 생성 ──
         _session_id = create_session(_conn, params)
         print(f"[SESSION] 세션 생성: session_id={_session_id}")
@@ -305,7 +352,8 @@ def main():
         print(f"\n[ORDER] 주문 생성 시작 (총 {total_orders}건, 간격 {interval:.1f}초)")
 
         for seq in range(1, total_orders + 1):
-            create_order(_conn, _session_id, item_ids, max_items, seq)
+            pool = first_order_items if (seq == 1 and first_order_items) else item_ids
+            create_order(_conn, _session_id, pool, max_items, seq)
 
             if seq % 10 == 0 or seq == total_orders:
                 print(f"  {seq}/{total_orders}건 생성됨")
