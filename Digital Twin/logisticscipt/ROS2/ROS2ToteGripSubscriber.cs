@@ -128,10 +128,12 @@ namespace GiraffeBot.ROS2
                     AttachNearestItem();
                     break;
                 case "release_item":
+                    // 물체 참조를 먼저 저장 (ReleaseAttachedItem이 null로 클리어하므로)
+                    Transform releasedItem = attachedItem;
                     ReleaseAttachedItem();
-                    // place 직후 catching 활성화 → 낙하 물체를 로봇 자식으로 편입
-                    if (itemCatcher != null)
-                        itemCatcher.EnableCatching();
+                    // 낙하 모션 후 로봇 자식으로 편입 (충돌 감지 불필요)
+                    if (itemCatcher != null && releasedItem != null)
+                        itemCatcher.CatchAfterDelay(releasedItem, itemCatcher.catchDuration);
                     break;
                 case "clear_gripper":
                     ClearGripperCollision();

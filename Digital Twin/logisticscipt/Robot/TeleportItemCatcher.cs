@@ -70,6 +70,50 @@ public class TeleportItemCatcher : MonoBehaviour
     // ── Public API ─────────────────────────────────────────────────
 
     /// <summary>
+    /// 물체를 지정한 시간 후 로봇 자식으로 편입 (낙하 모션 허용).
+    /// 충돌 감지 불필요 — release_item 시점에 물체 참조를 직접 전달.
+    /// </summary>
+    public void CatchAfterDelay(Transform item, float delay)
+    {
+        if (item == null) return;
+        StartCoroutine(DelayedCatch(item, delay));
+        Debug.Log($"[ItemCatcher] '{item.name}' → {delay}초 후 캐치 예약");
+    }
+
+    IEnumerator DelayedCatch(Transform item, float delay)
+    {
+        yield return new WaitForSeconds(delay);
+
+        if (item == null) yield break;
+
+        var rb = item.GetComponent<Rigidbody>();
+        var colliders = item.GetComponentsInChildren<Collider>();
+
+        var caught = new CaughtItem
+        {
+            transform = item,
+            rb = rb,
+            wasKinematic = rb != null && rb.isKinematic,
+            colliders = colliders
+        };
+
+        if (rb != null)
+        {
+            rb.velocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+            rb.isKinematic = true;
+        }
+
+        foreach (var col in colliders)
+            col.enabled = false;
+
+        item.SetParent(transform, worldPositionStays: true);
+        caughtItems.Add(caught);
+
+        Debug.Log($"[ItemCatcher] CAUGHT '{item.name}' (총 {caughtItems.Count}개)");
+    }
+
+    /// <summary>
     /// catching 윈도우 시작. catchDuration 후 자동 비활성화.
     /// </summary>
     public void EnableCatching()
