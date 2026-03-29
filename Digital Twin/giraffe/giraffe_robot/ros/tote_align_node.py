@@ -49,8 +49,8 @@ class ToteAlignNode(Node):
         self.declare_parameter('miss_tolerance', 3)      # 마커 미감지 허용 연속 프레임 수
         self.declare_parameter('ema_alpha', 0.4)        # 마커 위치 EMA 필터 계수 (0~1, 작을수록 안정)
         # ── Phase 1: 하드코딩 이동 파라미터 ──
-        self.declare_parameter('hardcoded_speed', -0.08)   # linear.y (m/s), 음수=왼쪽
-        self.declare_parameter('hardcoded_duration', 0.3)  # 이동 시간 (초)
+        self.declare_parameter('hardcoded_speed', -0.4)   # linear.y (m/s), 음수=왼쪽
+        self.declare_parameter('hardcoded_duration', 1.6)  # 이동 시간 (초)
 
         self.ns = self.get_parameter('robot_namespace').value
         self.kp = self.get_parameter('kp').value
