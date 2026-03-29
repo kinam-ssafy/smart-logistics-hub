@@ -42,7 +42,9 @@ namespace GiraffeBot.ROS2
         void Start()
         {
             if (toteGripper == null)
-                toteGripper = FindObjectOfType<RobotToteGripper>();
+                toteGripper = GetComponentInChildren<RobotToteGripper>();
+            if (toteGripper == null)
+                toteGripper = transform.root.GetComponentInChildren<RobotToteGripper>();
 
             // gripper tip 자동 탐색 (wrist_roll)
             if (gripperTip == null)
