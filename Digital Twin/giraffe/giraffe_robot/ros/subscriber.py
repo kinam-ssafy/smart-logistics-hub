@@ -1,59 +1,42 @@
 import math
 
 from rclpy.node import Node
-from rclpy.time import Time
-from tf2_ros import Buffer, TransformListener
+from nav_msgs.msg import Odometry
 
 from giraffe_robot.state import RobotState
 
 
 class OdomSubscriber:
-    """map → base_link TF를 조회하여 RobotState 위치를 맵 프레임 절대 좌표로 갱신한다.
+    """odom 토픽을 직접 구독하여 RobotState 위치를 갱신한다.
 
-    기존: /odom 토픽 구독 → 로봇 스폰 지점 기준 상대 좌표 (0,0 시작)
-    변경: map → base_link TF lookup → SLAM 맵 기준 절대 좌표
-
-    AMCL이 map→odom 변환을 제공하므로, map→base_link 조회 시
-    odom→base_link (Unity 발행) + map→odom (AMCL 발행) 합산된 절대 좌표를 얻는다.
+    Nav2/AMCL 없이 Unity OdomPublisher가 발행하는 odom 좌표를
+    그대로 사용한다. (Unity 원점 기준 = map 기준)
     """
 
     def __init__(self, node: Node, state: RobotState):
         self._state = state
         self._logger = node.get_logger()
-        self._tf_available = False
+        self._received = False
 
-        self._tf_buffer = Buffer()
-        self._tf_listener = TransformListener(self._tf_buffer, node)
+        # odom 토픽 구독 (상대 경로 → /robot_XX/odom)
+        node.create_subscription(Odometry, 'odom', self._on_odom, 10)
 
         ns = node.get_namespace().strip('/')
-        self._map_frame = 'map'
-        self._base_frame = f'{ns}/base_link' if ns else 'base_link'
+        self._logger.info(f'[OdomSub] odom 토픽 구독 시작: /{ns}/odom')
 
-        # 10Hz TF lookup (FMS 보고 주기 10Hz와 일치)
-        node.create_timer(0.1, self._lookup_pose)
-        self._logger.info(f'[OdomSub] TF lookup 시작: {self._map_frame} → {self._base_frame}')
+    def _on_odom(self, msg: Odometry):
+        pos = msg.pose.pose.position
+        self._state.x = pos.x
+        self._state.y = pos.y
 
-    def _lookup_pose(self):
-        try:
-            t = self._tf_buffer.lookup_transform(
-                self._map_frame, self._base_frame, Time())
+        # quaternion → yaw
+        q = msg.pose.pose.orientation
+        siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
+        cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
+        self._state.yaw = math.atan2(siny_cosp, cosy_cosp)
 
-            self._state.x = t.transform.translation.x
-            self._state.y = t.transform.translation.y
-
-            # quaternion → yaw
-            q = t.transform.rotation
-            siny_cosp = 2.0 * (q.w * q.z + q.x * q.y)
-            cosy_cosp = 1.0 - 2.0 * (q.y * q.y + q.z * q.z)
-            self._state.yaw = math.atan2(siny_cosp, cosy_cosp)
-
-            if not self._tf_available:
-                self._tf_available = True
-                self._logger.info(
-                    f'[OdomSub] TF 수신 시작 — '
-                    f'위치: ({self._state.x:.2f}, {self._state.y:.2f})')
-
-        except Exception:
-            if self._tf_available:
-                self._tf_available = False
-                self._logger.warn('[OdomSub] TF 수신 중단 — map→base_link 조회 실패')
+        if not self._received:
+            self._received = True
+            self._logger.info(
+                f'[OdomSub] odom 수신 시작 — '
+                f'위치: ({self._state.x:.2f}, {self._state.y:.2f})')
