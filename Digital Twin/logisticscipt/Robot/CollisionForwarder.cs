@@ -9,7 +9,7 @@ public class CollisionForwarder : MonoBehaviour
     [HideInInspector]
     public TeleportItemCatcher catcher;
 
-    void OnCollisionEnter(Collision collision)
+    void OnCollisionStay(Collision collision)
     {
         if (catcher != null)
             catcher.OnChildCollision(collision);
