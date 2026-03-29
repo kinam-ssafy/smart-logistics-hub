@@ -91,8 +91,8 @@ HOME_POSITION = [0.0] * NUM_JOINTS
 # 관절별 보간 속도 (C# LogisticsTaskSequencer와 동일)
 # prismatic: m/s,  revolute: rad/s
 JOINT_SPEEDS = [
-    0.9,                    # slot_carriage   (m/s)
-    0.9,                    # arm_carriage    (m/s)
+    1.1,                    # slot_carriage   (m/s)
+    1.1,                    # arm_carriage    (m/s)
     math.radians(45),       # arm_yaw         (rad/s)
     math.radians(45),       # arm_elbow       (rad/s)
     math.radians(60),       # wrist_roll      (rad/s)
@@ -100,8 +100,8 @@ JOINT_SPEEDS = [
     math.radians(90),       # gripper_left    (rad/s)
     math.radians(90),       # gripper_right2  (rad/s)
     math.radians(90),       # gripper_left2   (rad/s)
-    0.9,                    # tote_slide_left (m/s)
-    0.9,                    # tote_slide_right(m/s)
+    1.1,                    # tote_slide_left (m/s)
+    1.1,                    # tote_slide_right(m/s)
     math.radians(60),       # scanner_yaw     (rad/s)
     math.radians(60),       # scanner_arm2    (rad/s)
 ]
@@ -232,7 +232,7 @@ class LogisticsTaskSequencer(Node):
         self.declare_parameter('pick_carriage_height', 1.5)      # 동적 계산 실패 시 fallback arm 값
         self.declare_parameter('pick_height_offset', 0.05)       # 미사용 (레거시)
         self.declare_parameter('gripper_tip_offset', 0.41)       # pick 시 tip_Y - obj_Y 목표값 (m). tier=2 캘리브레이션
-        self.declare_parameter('place_height_offset', 0.5)       # place arm = pick_h + 이 값 (m)
+        self.declare_parameter('place_height_offset', 0.8)       # place arm = pick_h + 이 값 (m)
         self.declare_parameter('arm_carriage_min', -1.0)         # arm_carriage 하한 (Unity joint limit)
         self.declare_parameter('arm_carriage_max', 4.5)          # arm_carriage 상한
 
@@ -1789,10 +1789,11 @@ class LogisticsTaskSequencer(Node):
                 self._wait_for_arrival(timeout=15.0)
                 time.sleep(0.3)
 
-                # 3. 접착 해제 → 그리퍼 열기
+                # 3. 접착 해제
                 self._send_tote_grip('release_item')
                 time.sleep(0.3)
 
+                # 4. 그리퍼 열기
                 place_open = self.grip_open  # 항상 최대(60°)로 열어서 확실히 놓기
                 self._set_target(
                     gripper_right=place_open,
@@ -1800,6 +1801,10 @@ class LogisticsTaskSequencer(Node):
                     gripper_right2=-place_open,
                     gripper_left2=place_open)
                 time.sleep(1.0)
+
+                # 5. 그리퍼↔아이템 충돌 무시 (끼임 방지, 팔 복귀 전에 호출)
+                self._send_tote_grip('clear_gripper')
+                time.sleep(0.3)
 
                 self.get_logger().info("[SEQ] ═══ Place Complete ═══")
 

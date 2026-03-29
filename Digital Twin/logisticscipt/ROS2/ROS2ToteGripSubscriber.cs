@@ -42,6 +42,9 @@ namespace GiraffeBot.ROS2
         Vector3 attachOffset;
         Collider[] attachedItemColliders;
 
+        // ── 직전 release 아이템 참조 (clear_gripper용) ──
+        Collider[] lastReleasedItemColliders;
+
         void Start()
         {
             if (toteGripper == null)
@@ -129,6 +132,9 @@ namespace GiraffeBot.ROS2
                     // place 직후 catching 활성화 → 낙하 물체를 로봇 자식으로 편입
                     if (itemCatcher != null)
                         itemCatcher.EnableCatching();
+                    break;
+                case "clear_gripper":
+                    ClearGripperCollision();
                     break;
                 case "release_caught":
                     // 반출 구역 도착 시: 캐치된 물체를 해제 + 삭제
@@ -373,23 +379,8 @@ namespace GiraffeBot.ROS2
                     if (col != null) col.enabled = true;
             }
 
-            // ★ 그리퍼 ↔ 아이템 충돌 무시 (끼임 방지)
-            Collider[] gripperColliders = gripperTip.GetComponentsInChildren<Collider>();
-            if (attachedItemColliders != null)
-            {
-                foreach (var itemCol in attachedItemColliders)
-                {
-                    if (itemCol == null) continue;
-                    foreach (var gripCol in gripperColliders)
-                    {
-                        if (gripCol == null) continue;
-                        Physics.IgnoreCollision(itemCol, gripCol, true);
-                    }
-                }
-            }
-
-            // 복구용 참조 저장
-            Collider[] savedItemColliders = attachedItemColliders;
+            // clear_gripper에서 사용할 참조 저장
+            lastReleasedItemColliders = attachedItemColliders;
             attachedItemColliders = null;
 
             // 토트 계층에서 분리 → 월드 루트로 이동 (토트 반납 시 같이 안 움직이게)
@@ -402,14 +393,37 @@ namespace GiraffeBot.ROS2
             attachedItem = null;
             attachedRb = null;
 
-            Debug.Log($"[ToteGripSub] Released '{itemName}' (gripper collision ignored)");
+            Debug.Log($"[ToteGripSub] Released '{itemName}' (awaiting clear_gripper)");
+        }
 
-            // 2초 후 충돌 복구 (그리퍼 열기 + 낙하 완료 대기)
-            StartCoroutine(RestoreCollision(savedItemColliders, gripperColliders, itemName));
+        void ClearGripperCollision()
+        {
+            if (lastReleasedItemColliders == null || gripperTip == null)
+            {
+                Debug.Log("[ToteGripSub] No released item to clear");
+                return;
+            }
+
+            Collider[] gripperColliders = gripperTip.GetComponentsInChildren<Collider>();
+            foreach (var itemCol in lastReleasedItemColliders)
+            {
+                if (itemCol == null) continue;
+                foreach (var gripCol in gripperColliders)
+                {
+                    if (gripCol == null) continue;
+                    Physics.IgnoreCollision(itemCol, gripCol, true);
+                }
+            }
+
+            Debug.Log($"[ToteGripSub] Gripper↔item collision ignored");
+
+            // 2초 후 충돌 복구
+            StartCoroutine(RestoreCollision(lastReleasedItemColliders, gripperColliders));
+            lastReleasedItemColliders = null;
         }
 
         System.Collections.IEnumerator RestoreCollision(
-            Collider[] itemColliders, Collider[] gripColliders, string itemName)
+            Collider[] itemColliders, Collider[] gripColliders)
         {
             yield return new WaitForSeconds(2.0f);
 
@@ -424,7 +438,7 @@ namespace GiraffeBot.ROS2
                     Physics.IgnoreCollision(itemCol, gripCol, false);
                 }
             }
-            Debug.Log($"[ToteGripSub] Collision restored for '{itemName}'");
+            Debug.Log("[ToteGripSub] Gripper collision restored");
         }
 
         void PublishResponse(string json)

@@ -48,6 +48,9 @@ class ToteAlignNode(Node):
         self.declare_parameter('target_offset_px', 140)   # slide 오프셋 보정 (양수=오른쪽)
         self.declare_parameter('miss_tolerance', 3)      # 마커 미감지 허용 연속 프레임 수
         self.declare_parameter('ema_alpha', 0.4)        # 마커 위치 EMA 필터 계수 (0~1, 작을수록 안정)
+        # ── Phase 1: 하드코딩 이동 파라미터 ──
+        self.declare_parameter('hardcoded_speed', -0.08)   # linear.y (m/s), 음수=왼쪽
+        self.declare_parameter('hardcoded_duration', 0.8)  # 이동 시간 (초)
 
         self.ns = self.get_parameter('robot_namespace').value
         self.kp = self.get_parameter('kp').value
@@ -58,6 +61,8 @@ class ToteAlignNode(Node):
         self.target_offset_px = self.get_parameter('target_offset_px').value
         self.miss_tolerance = self.get_parameter('miss_tolerance').value
         self.ema_alpha = self.get_parameter('ema_alpha').value
+        self.hardcoded_speed = self.get_parameter('hardcoded_speed').value
+        self.hardcoded_duration = self.get_parameter('hardcoded_duration').value
 
         # ── State ──
         self.latest_image = None
@@ -273,17 +278,15 @@ class ToteAlignNode(Node):
     # =================================================================
 
     def _run_alignment(self):
-        # ── Phase 1: 하드코딩 좌측 이동 (카메라 없이) ──
-        MOVE_SPEED = -0.08   # linear.y 음수 = 왼쪽
-        MOVE_DURATION = 1.0  # 1초간 이동
-
+        # ── Phase 1: 하드코딩 이동 (카메라 없이) ──
         self.get_logger().info(
-            f'[ToteAlign] Phase1: 하드코딩 좌측 이동 speed={MOVE_SPEED} duration={MOVE_DURATION}s')
+            f'[ToteAlign] Phase1: 하드코딩 이동 speed={self.hardcoded_speed} '
+            f'duration={self.hardcoded_duration}s')
 
         twist = Twist()
-        twist.linear.y = MOVE_SPEED
+        twist.linear.y = self.hardcoded_speed
         t0 = time.time()
-        while time.time() - t0 < MOVE_DURATION:
+        while time.time() - t0 < self.hardcoded_duration:
             self.cmd_vel_pub.publish(twist)
             time.sleep(0.05)
 
