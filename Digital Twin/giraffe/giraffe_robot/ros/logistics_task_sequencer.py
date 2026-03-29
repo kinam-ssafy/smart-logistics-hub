@@ -1842,6 +1842,11 @@ class LogisticsTaskSequencer(Node):
             self._set_all_targets(HOME_POSITION)
             self._wait_for_arrival(timeout=20.0)
 
+            # ── 홈 복귀 완료 후: 놓인 물체를 로봇 자식으로 편입 (이동 시 이탈 방지) ──
+            if action == ActionType.PICKUP:
+                self._send_tote_grip('catch_placed')
+                time.sleep(0.5)
+
             self._set_state(TaskState.COMPLETE)
             self._publish_status(f"complete:{action.name.lower()}")
             self._task_result_success = True

@@ -45,6 +45,9 @@ namespace GiraffeBot.ROS2
         // ── 직전 release 아이템 참조 (clear_gripper용) ──
         Collider[] lastReleasedItemColliders;
 
+        // ── catch_placed 대기 중인 아이템 참조 ──
+        Transform pendingCatchItem;
+
         void Start()
         {
             if (toteGripper == null)
@@ -128,15 +131,21 @@ namespace GiraffeBot.ROS2
                     AttachNearestItem();
                     break;
                 case "release_item":
-                    // 물체 참조를 먼저 저장 (ReleaseAttachedItem이 null로 클리어하므로)
-                    Transform releasedItem = attachedItem;
+                    // 물체 참조를 저장 (catch_placed에서 사용)
+                    pendingCatchItem = attachedItem;
                     ReleaseAttachedItem();
-                    // 낙하 모션 후 로봇 자식으로 편입 (충돌 감지 불필요)
-                    if (itemCatcher != null && releasedItem != null)
-                        itemCatcher.CatchAfterDelay(releasedItem, itemCatcher.catchDuration);
                     break;
                 case "clear_gripper":
                     ClearGripperCollision();
+                    break;
+                case "catch_placed":
+                    // RETURN_HOME 완료 후: 대기 중인 아이템을 즉시 로봇 자식으로 편입
+                    if (itemCatcher != null && pendingCatchItem != null)
+                    {
+                        itemCatcher.CatchImmediate(pendingCatchItem);
+                        Debug.Log($"[ToteGripSub] catch_placed → '{pendingCatchItem.name}' 편입");
+                    }
+                    pendingCatchItem = null;
                     break;
                 case "release_caught":
                     // 반출 구역 도착 시: 캐치된 물체를 해제 + 삭제

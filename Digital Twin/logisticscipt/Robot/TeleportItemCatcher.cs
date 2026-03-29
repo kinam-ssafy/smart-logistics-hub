@@ -70,21 +70,12 @@ public class TeleportItemCatcher : MonoBehaviour
     // ── Public API ─────────────────────────────────────────────────
 
     /// <summary>
-    /// 물체를 지정한 시간 후 로봇 자식으로 편입 (낙하 모션 허용).
-    /// 충돌 감지 불필요 — release_item 시점에 물체 참조를 직접 전달.
+    /// 물체를 즉시 로봇 자식으로 편입.
+    /// RETURN_HOME 완료 후 호출 — 물체가 자연스러운 위치에 안착된 상태.
     /// </summary>
-    public void CatchAfterDelay(Transform item, float delay)
+    public void CatchImmediate(Transform item)
     {
         if (item == null) return;
-        StartCoroutine(DelayedCatch(item, delay));
-        Debug.Log($"[ItemCatcher] '{item.name}' → {delay}초 후 캐치 예약");
-    }
-
-    IEnumerator DelayedCatch(Transform item, float delay)
-    {
-        yield return new WaitForSeconds(delay);
-
-        if (item == null) yield break;
 
         var rb = item.GetComponent<Rigidbody>();
         var colliders = item.GetComponentsInChildren<Collider>();
