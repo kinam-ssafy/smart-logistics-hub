@@ -1,9 +1,6 @@
 import math
 
 from rclpy.node import Node
-from rclpy.action import ActionClient
-from action_msgs.msg import GoalStatus
-from nav2_msgs.action import NavigateToPose
 from geometry_msgs.msg import PoseStamped, Point
 from std_msgs.msg import ColorRGBA
 from visualization_msgs.msg import Marker, MarkerArray
@@ -16,7 +13,8 @@ from giraffe_robot.ros.action_executor import ActionExecutor
 
 
 class Navigator:
-    """MissionState의 노드를 순회하며 Nav2로 이동하고, 상태를 업데이트한다."""
+    """MissionState의 노드를 순회하며 Unity로 직접 이동 요청하고, 상태를 업데이트한다.
+    Nav2 없이 target_pose/nav_result 토픽으로 Unity와 직접 통신."""
 
     def __init__(self, node: Node, state: RobotState, mission_state: MissionState,
                  reporter: Reporter, callback_group=None):
@@ -26,16 +24,16 @@ class Navigator:
         self._reporter = reporter
         self._logger = node.get_logger()
 
-        # Nav2 action client (상대 경로 — 네임스페이스에 따라 자동 해석)
-        # /robot_01 ns → /robot_01/navigate_to_pose
-        self._nav_client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
+        # Unity 직접 이동: target_pose 발행, nav_result 구독
+        self._target_pub = node.create_publisher(Point, 'target_pose', 10)
+        self._result_sub = node.create_subscription(
+            Point, 'nav_result', self._on_nav_result, 10)
 
         # 작업 실행기 (tote_align + Unity task 서비스 호출)
         self._executor = ActionExecutor(node, reporter, callback_group)
 
         # 내부 상태
-        self._goal_handle = None   # 현재 활성 Nav2 goal
-        self._navigating = False   # Nav2 goal 진행 중 여부
+        self._navigating = False   # 이동 진행 중 여부
         self._working = False      # 작업(PICKUP 등) 진행 중 여부
 
         # RViz2 미션 웨이포인트 시각화 (상대 경로 → /robot_XX/mission_waypoints)
@@ -43,7 +41,7 @@ class Navigator:
 
         # 10Hz 루프
         node.create_timer(0.1, self._tick)
-        self._logger.info('[Navigator] 초기화 완료')
+        self._logger.info('[Navigator] 초기화 완료 (Unity 직접 이동 모드)')
 
     # ------------------------------------------------------------------
     # 메인 루프 (10Hz)
@@ -58,7 +56,7 @@ class Navigator:
         if self._working:
             return
 
-        # Nav2 이동 중이면 대기
+        # 이동 중이면 대기
         if self._navigating:
             return
 
@@ -84,7 +82,7 @@ class Navigator:
                 f'({n.target_x:.2f}, {n.target_y:.2f}) action={n.action}'
             )
         self._publish_waypoint_markers()
-        self._send_nav_goal(node)
+        self._send_target(node)
 
     # ------------------------------------------------------------------
     # RViz2 미션 웨이포인트 마커 publish
@@ -159,20 +157,16 @@ class Navigator:
         self._marker_pub.publish(ma)
 
     # ------------------------------------------------------------------
-    # Nav2 goal 전송
+    # Unity로 목표 좌표 전송
     # ------------------------------------------------------------------
-    def _send_nav_goal(self, node):
+    def _send_target(self, node):
         self._reporter.report_state(CartState.MOVING)
         self._state.current_mission_id = self._mission.mission_id
 
-        goal = NavigateToPose.Goal()
-        goal.pose = PoseStamped()
-        goal.pose.header.frame_id = 'map'
-        goal.pose.header.stamp = self._node.get_clock().now().to_msg()
-        goal.pose.pose.position.x = float(node.target_x)
-        goal.pose.pose.position.y = float(node.target_y)
-        goal.pose.pose.position.z = 0.0
-        goal.pose.pose.orientation.w = 1.0  # yaw=0 (옴니이므로 방향 무관)
+        msg = Point()
+        msg.x = float(node.target_x)
+        msg.y = float(node.target_y)
+        msg.z = 0.0
 
         self._navigating = True
         self._logger.info(
@@ -180,39 +174,32 @@ class Navigator:
             f'target=({node.target_x:.2f}, {node.target_y:.2f}) action={node.action}'
         )
 
-        self._nav_client.wait_for_server(timeout_sec=5.0)
-        future = self._nav_client.send_goal_async(goal, feedback_callback=self._on_nav_feedback)
-        future.add_done_callback(self._on_goal_accepted)
+        self._target_pub.publish(msg)
 
-    def _on_goal_accepted(self, future):
-        goal_handle = future.result()
-        if not goal_handle.accepted:
-            self._logger.error('[Navigator] Nav2 goal 거부됨')
+    # ------------------------------------------------------------------
+    # Unity에서 도착/실패 결과 수신
+    # ------------------------------------------------------------------
+    def _on_nav_result(self, msg: Point):
+        if not self._navigating:
+            return
+
+        self._navigating = False
+
+        if msg.z < 0:
+            # z=-1: 이동 실패 (stuck timeout 등)
+            self._logger.error(
+                f'[Navigator] Unity 이동 실패 pos=({msg.x:.2f}, {msg.y:.2f})')
             self._on_nav_failed()
             return
 
-        self._goal_handle = goal_handle
-        result_future = goal_handle.get_result_async()
-        result_future.add_done_callback(self._on_nav_result)
+        # 도착 성공 — 실제 위치 검증
+        self._logger.info(
+            f'[Navigator] 목적지 도착 pos=({msg.x:.2f}, {msg.y:.2f})')
 
-    def _on_nav_feedback(self, feedback_msg):
-        # Nav2 진행 피드백 (필요 시 로깅)
-        pass
-
-    def _on_nav_result(self, future):
-        result = future.result()
-        status = result.status
-        self._navigating = False
-        self._goal_handle = None
-
-        if status == GoalStatus.STATUS_SUCCEEDED:
-            self._logger.info('[Navigator] 목적지 도착')
-            self._on_arrived()
-        elif status == GoalStatus.STATUS_CANCELED:
-            self._logger.info('[Navigator] Nav2 goal 취소됨')
-        else:
-            self._logger.error(f'[Navigator] Nav2 실패 status={status}')
-            self._on_nav_failed()
+        # 도착 위치를 state에 반영
+        self._state.x = msg.x
+        self._state.y = msg.y
+        self._on_arrived()
 
     # ------------------------------------------------------------------
     # 도착 후 처리
@@ -222,7 +209,7 @@ class Navigator:
         if node is None:
             return
 
-        # 실제 도착 검증 — Nav2가 TF 에러로 거짓 성공을 반환하는 경우 방지
+        # 도착 거리 검증
         dx = self._state.x - float(node.target_x)
         dy = self._state.y - float(node.target_y)
         dist = math.sqrt(dx * dx + dy * dy)
@@ -231,7 +218,7 @@ class Navigator:
             self._logger.warn(
                 f'[Navigator] 거짓 도착 감지 node={node.node_id} '
                 f'dist={dist:.2f}m — 재시도')
-            self._send_nav_goal(node)
+            self._send_target(node)
             return
 
         action = node.action
@@ -285,7 +272,6 @@ class Navigator:
     # ------------------------------------------------------------------
     def _on_nav_failed(self):
         self._navigating = False
-        self._goal_handle = None
 
         node = self._mission.current_node()
         if node is None:
@@ -300,11 +286,15 @@ class Navigator:
     # ESTOP 처리
     # ------------------------------------------------------------------
     def _handle_estop(self):
-        if self._navigating and self._goal_handle is not None:
-            self._logger.warn('[Navigator] ESTOP → Nav2 goal 취소')
-            self._goal_handle.cancel_goal_async()
+        if self._navigating:
+            self._logger.warn('[Navigator] ESTOP → 이동 중지')
+            # 목표 해제를 위해 현재 위치를 target으로 재발행 (로봇 정지)
+            msg = Point()
+            msg.x = self._state.x
+            msg.y = self._state.y
+            msg.z = 0.0
+            self._target_pub.publish(msg)
             self._navigating = False
-            self._goal_handle = None
 
         if self._working:
             self._working = False
