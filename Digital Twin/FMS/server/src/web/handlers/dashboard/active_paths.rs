@@ -40,6 +40,7 @@ pub async fn get_active_paths(State(state): State<AppState>) -> impl IntoRespons
          FROM missions m \
          JOIN mission_nodes n ON m.mission_id = n.mission_id \
          WHERE m.status IN ('PENDING', 'IN_PROGRESS') \
+           AND m.session_id = (SELECT MAX(session_id) FROM simulation_sessions) \
          ORDER BY m.cart_id, n.sequence_order",
     )
     .fetch_all(&state.pool)
