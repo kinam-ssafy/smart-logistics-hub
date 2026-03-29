@@ -1713,6 +1713,18 @@ class LogisticsTaskSequencer(Node):
                 f"[SEQ] ═══ Start {action.name} "
                 f"(tier={self.target_tier}, tierY={tier_y:.3f}, slot={slot_target:.3f}) ═══")
 
+            # ── DROPOFF: 리프트 없이 적재 물체만 해제+삭제 ──
+            if action == ActionType.DROPOFF:
+                self._set_state(TaskState.RELEASE_TOTE)
+                self._send_tote_grip('release_caught')
+                time.sleep(1.0)
+
+                self._set_state(TaskState.COMPLETE)
+                self._publish_status('complete:dropoff')
+                self._task_result_success = True
+                self._task_result_msg = 'complete:dropoff'
+                return
+
             # ── Step 5: 슬롯 + 팔 같이 리프트 (같은 높이로 동시 이동) ──
             self._set_state(TaskState.LIFT_TO_TIER)
             self._set_target(slot_carriage=slot_target, arm_carriage=slot_target)
