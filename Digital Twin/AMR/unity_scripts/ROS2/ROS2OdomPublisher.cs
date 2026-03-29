@@ -16,6 +16,9 @@ namespace GiraffeBot.ROS2
     ///   - wall clock 타임스탬프 사용 (LaserScan/TF Publisher와 동기화)
     ///   - 로봇 정지 시에도 항상 발행 (TF 체인 끊김 방지)
     ///   - velocity 계산 시 dt=0 방어 강화
+    /// [v3] SLAM 맵 절대 좌표 모드:
+    ///   - AMCL 없이 Unity 월드 좌표에서 직접 맵 좌표 계산
+    ///   - 변환 공식: ros_x = unity_z + 65.32, ros_y = -(unity_x + 148.77)
     ///
     /// Attach to: robot root GameObject (same as GiraffeBotSensorManager)
     /// </summary>
@@ -41,6 +44,11 @@ namespace GiraffeBot.ROS2
         private float linearVelX;
         private float linearVelY;
         private float angularVelZ;
+
+        // SLAM 맵 변환 오프셋 (initial_pose_setter.py와 동일)
+        // ros_x = unity_z + MAP_OFFSET_Z, ros_y = -(unity_x + MAP_OFFSET_X)
+        private const float MAP_OFFSET_Z = 65.32f;
+        private const float MAP_OFFSET_X = 148.77f;
 
         // Initial pose (odom origin)
         private Vector3 startPosition;
@@ -83,14 +91,14 @@ namespace GiraffeBot.ROS2
             if (!initialized) return;
             if (Time.time - lastPublishTime < publishPeriod) return;
 
-            // --- Compute pose relative to odom origin ---
-            Vector3 worldDelta = transform.position - startPosition;
+            // --- Compute pose in SLAM map frame (absolute coordinates) ---
+            // AMCL 없이 Unity 월드 좌표에서 직접 맵 좌표 계산
             Quaternion relRotation = Quaternion.Inverse(startRotation) * transform.rotation;
 
-            // Unity → ROS coordinate conversion
-            float rosX = worldDelta.z;   // Unity forward → ROS X
-            float rosY = -worldDelta.x;  // Unity right → ROS -Y
-            float rosZ = worldDelta.y;   // Unity up → ROS Z
+            // Unity → ROS(SLAM map) coordinate conversion
+            float rosX = transform.position.z + MAP_OFFSET_Z;      // unity_z + offset
+            float rosY = -(transform.position.x + MAP_OFFSET_X);   // -(unity_x + offset)
+            float rosZ = 0f;  // 2D 평면 이동
 
             // Quaternion: Unity(x,y,z,w) → ROS(-z,x,-y,w)
             Quaternion rosQuat = new Quaternion(
