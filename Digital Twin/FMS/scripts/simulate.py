@@ -277,7 +277,7 @@ def main():
         "order_rate": ask_int("분당 주문 수", 10),
         "max_items_per_order": ask_int("주문당 최대 품목 수", 5),
         "duration_minutes": ask_int("시뮬레이션 시간(분)", 30),
-        "robot_count": ask_int("참여 카트 수", 10),
+        "robot_count": ask_int("참여 카트 수", 50),
     }
 
     if not confirm(params):
@@ -292,7 +292,7 @@ def main():
     # ── 3. DB 연결 + items 로드 ──
     _conn = psycopg2.connect(DB_DSN)
     try:
-        item_ids = load_item_ids(_conn, categories=["E", "F"])
+        item_ids = load_item_ids(_conn)
         print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료")
 
         # ── 4. 세션 생성 ──
