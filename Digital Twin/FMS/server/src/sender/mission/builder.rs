@@ -123,6 +123,11 @@ pub async fn build_mission(
         let travel = arrive_t - t;
         t = arrive_t;
 
+        // 통로 접근 노드 위치 저장 (PICKUP 후 복귀 기준점)
+        let approach_pos = route.waypoints.last()
+            .map(|&(x, y, _)| (x, y))
+            .unwrap_or(goal);
+
         nodes.extend(route_to_move_nodes(&route, segment_idx));
         segment_idx += 1;
 
@@ -131,12 +136,23 @@ pub async fn build_mission(
         let dwell_sec = dwell::pickup_dwell(target.floor_level as u32, 1);
         t = planner::reserve_dwell(graph, &mut table, cart_id, goal, t, dwell_sec);
 
+        // PICKUP 완료 후 통로 노드로 복귀 — 다음 경로의 시작점을 그래프 노드에 맞춤
+        nodes.push(MissionNode {
+            node_id: format!("return_{}", i),
+            target_x: approach_pos.0 as f32,
+            target_y: approach_pos.1 as f32,
+            action: ActionType::ActionNone as i32,
+            target_item: String::new(),
+            target_quantity: 0,
+            target_floor: 0,
+        });
+
         route_log.push(format!(
             "  → PICKUP[{}] {} (바코드:{}) 층={} ({:.2}, {:.2}) | 이동 {}초 + 피킹 {}초",
             i, target.item_name, target.barcode, target.floor_level, goal.0, goal.1, travel, dwell_sec
         ));
 
-        current_pos = goal;
+        current_pos = approach_pos;
     }
 
     // ── DROPOFF ──
