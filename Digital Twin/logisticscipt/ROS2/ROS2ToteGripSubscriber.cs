@@ -32,6 +32,9 @@ namespace GiraffeBot.ROS2
 
         ROSConnection ros;
 
+        // ── TeleportRoot 물체 이탈 방지 ──
+        TeleportItemCatcher itemCatcher;
+
         // ── 아이템 접착 상태 ──
         Transform attachedItem;
         Rigidbody attachedRb;
@@ -81,6 +84,11 @@ namespace GiraffeBot.ROS2
                     Debug.LogWarning("[ToteGripSub] arm pivot not found!");
             }
 
+            // TeleportRoot 물체 이탈 방지 — 로봇 루트에서 탐색
+            itemCatcher = transform.root.GetComponentInChildren<TeleportItemCatcher>();
+            if (itemCatcher != null)
+                Debug.Log("[ToteGripSub] TeleportItemCatcher 연동 완료");
+
             ros = ROSConnection.GetOrCreateInstance();
             ros.Subscribe<StringMsg>(topicName, OnToteGripCommand);
             ros.Subscribe<StringMsg>(queryTopicName, OnToteObjectsQuery);
@@ -118,6 +126,15 @@ namespace GiraffeBot.ROS2
                     break;
                 case "release_item":
                     ReleaseAttachedItem();
+                    // place 직후 catching 활성화 → 낙하 물체를 로봇 자식으로 편입
+                    if (itemCatcher != null)
+                        itemCatcher.EnableCatching();
+                    break;
+                case "release_caught":
+                    // 반출 구역 도착 시: 캐치된 물체를 해제 + 삭제
+                    if (itemCatcher != null)
+                        itemCatcher.DestroyCaughtItems();
+                    Debug.Log("[ToteGripSub] release_caught → 캐치 물체 삭제");
                     break;
                 default:
                     Debug.LogWarning($"[ToteGripSub] Unknown command: '{cmd}'");
