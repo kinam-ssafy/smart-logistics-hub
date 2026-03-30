@@ -133,32 +133,49 @@ def load_shelf_items(conn, category_code: str) -> dict[int, list[int]]:
 
 
 def ask_first_order_shelf(conn) -> list[int] | None:
-    """보라색 토트(F 카테고리) 선반 선택 — 선택한 선반의 item_id 목록 반환.
+    """보라색 토트(F 카테고리) 선반 두 개 선택 — 각 선반에서 item_id 1개씩 반환.
     Enter 건너뛰면 None 반환 (랜덤 처리)."""
     shelf_items = load_shelf_items(conn, "F")
     if not shelf_items:
         return None
 
     shelf_nums = sorted(shelf_items.keys())
-    print("\n[첫 번째 주문] 보라색 토트(F) 선반을 선택하세요. (Enter = 랜덤)")
+    print("\n[첫 번째 주문] 보라색 토트(F) 선반 2개를 선택하세요. (Enter = 랜덤)")
     for i, sn in enumerate(shelf_nums, 1):
-        print(f"  {i:2d}. F-{sn:02d}  ({len(shelf_items[sn])}종)")
+        print(f"  {i:2d}. F-{sn:02d}")
 
-    raw = input(f"  번호 입력 (1~{len(shelf_nums)}): ").strip()
-    if not raw:
+    def pick_shelf(label: str, exclude: int | None = None) -> int | None:
+        while True:
+            raw = input(f"  {label} 번호 입력 (1~{len(shelf_nums)}, Enter=랜덤): ").strip()
+            if not raw:
+                return None
+            try:
+                idx = int(raw) - 1
+                if not (0 <= idx < len(shelf_nums)):
+                    print("  범위 초과, 다시 입력하세요.")
+                    continue
+                chosen = shelf_nums[idx]
+                if chosen == exclude:
+                    print("  첫 번째와 같은 선반입니다. 다른 번호를 입력하세요.")
+                    continue
+                return chosen
+            except ValueError:
+                print("  숫자가 아닙니다. 다시 입력하세요.")
+
+    shelf1 = pick_shelf("첫 번째 피킹 선반")
+    if shelf1 is None:
         return None
-    try:
-        idx = int(raw) - 1
-        if 0 <= idx < len(shelf_nums):
-            chosen = shelf_nums[idx]
-            print(f"  → F-{chosen:02d} 선택됨")
-            return shelf_items[chosen]
-        else:
-            print("  범위 초과, 랜덤 처리")
-            return None
-    except ValueError:
-        print("  숫자가 아님, 랜덤 처리")
+    print(f"  → F-{shelf1:02d} 선택됨")
+
+    shelf2 = pick_shelf("두 번째 피킹 선반", exclude=shelf1)
+    if shelf2 is None:
         return None
+    print(f"  → F-{shelf2:02d} 선택됨")
+
+    # 각 선반에서 item_id 1개씩 선택
+    item1 = random.choice(shelf_items[shelf1])
+    item2 = random.choice(shelf_items[shelf2])
+    return [item1, item2]
 
 
 def load_item_ids(conn, categories: list[str] | None = None) -> list[int]:
@@ -191,14 +208,18 @@ def create_session(conn, params: dict) -> int:
     return session_id
 
 
-def create_order(conn, session_id: int, item_ids: list[int], max_items: int, seq: int):
+def create_order(conn, session_id: int, item_ids: list[int], max_items: int, seq: int, fixed: bool = False):
     """
     주문 1건 생성: orders INSERT + order_lines INSERT (1~max_items 라인)
+    fixed=True 이면 item_ids 전체를 그대로 사용 (랜덤 샘플링 없음).
     pg_notify('new_order') 트리거가 자동으로 FMS 서버에 알림.
     """
     order_number = f"ORD-{datetime.now(timezone.utc).strftime('%Y%m%d')}-S{session_id}-{seq:04d}"
-    line_count = random.randint(1, max_items)
-    selected_items = random.sample(item_ids, min(line_count, len(item_ids)))
+    if fixed:
+        selected_items = item_ids
+    else:
+        line_count = random.randint(1, max_items)
+        selected_items = random.sample(item_ids, min(line_count, len(item_ids)))
 
     with conn.cursor() as cur:
         cur.execute(
@@ -352,8 +373,11 @@ def main():
         print(f"\n[ORDER] 주문 생성 시작 (총 {total_orders}건, 간격 {interval:.1f}초)")
 
         for seq in range(1, total_orders + 1):
-            pool = first_order_items if (seq == 1 and first_order_items) else item_ids
-            create_order(_conn, _session_id, pool, max_items, seq)
+            if seq == 1 and first_order_items:
+                # 첫 주문: 지정된 2개 아이템 고정
+                create_order(_conn, _session_id, first_order_items, len(first_order_items), seq, fixed=True)
+            else:
+                create_order(_conn, _session_id, item_ids, max_items, seq)
 
             if seq % 10 == 0 or seq == total_orders:
                 print(f"  {seq}/{total_orders}건 생성됨")
