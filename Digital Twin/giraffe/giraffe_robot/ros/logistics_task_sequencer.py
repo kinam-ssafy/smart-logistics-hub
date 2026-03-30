@@ -236,6 +236,8 @@ class LogisticsTaskSequencer(Node):
         self.declare_parameter('place_height_offset', 0.8)       # place arm = pick_h + 이 값 (m)
         self.declare_parameter('arm_carriage_min', -1.0)         # arm_carriage 하한 (Unity joint limit)
         self.declare_parameter('arm_carriage_max', 4.5)          # arm_carriage 상한
+        self.declare_parameter('wrist_roll_ratio', 1.1)        # 가로/세로 판정 비율 (w*ratio < d → 세로)
+        self.declare_parameter('approach_offset', 0.5)         # pick 하강 전 접근 높이 오프셋 (m)
 
         # ── Place 위치 (opened box — 토트 반대편) ──
         self.declare_parameter('place_yaw_deg', -25)       # place arm1 각도 (기본/중앙)
@@ -273,6 +275,8 @@ class LogisticsTaskSequencer(Node):
         self.place_height_offset = self.get_parameter('place_height_offset').value
         self.arm_min = self.get_parameter('arm_carriage_min').value
         self.arm_max = self.get_parameter('arm_carriage_max').value
+        self.wrist_roll_ratio = self.get_parameter('wrist_roll_ratio').value
+        self.approach_offset = self.get_parameter('approach_offset').value
 
         self.L1 = self.get_parameter('link_length1').value
         self.L2 = self.get_parameter('link_length2').value
@@ -2229,13 +2233,13 @@ class LogisticsTaskSequencer(Node):
                 f"→ pick_carriage={pick_h:.3f}m")
 
             # 6. wrist_roll: 물체가 가로로 길면 0°, 세로로 길면 ±90°
-            if obj_d > obj_w * 1.3:
+            if obj_d > obj_w * self.wrist_roll_ratio:
                 wrist_roll = math.radians(90.0)
                 grip_width = obj_w  # 세로잡기니까 width로
                 open_angle, close_angle = self._compute_gripper_angles(grip_width)
                 self.get_logger().info(
                     f"[PICK] 세로 물체 → wrist_roll=90° grip_w={grip_width:.3f}m")
-            elif obj_w > obj_d * 1.3:
+            elif obj_w > obj_d * self.wrist_roll_ratio:
                 wrist_roll = 0.0
                 self.get_logger().info(
                     f"[PICK] 가로 물체 → wrist_roll=0° grip_w={grip_width:.3f}m")
@@ -2264,7 +2268,7 @@ class LogisticsTaskSequencer(Node):
         # 7b. 접근 (approach height에서 IK 위치로)
         self._set_state(TaskState.IK_APPROACH)
         # approach: pick_h보다 0.3m 위 (충돌 방지)
-        approach_for_pick = min(pick_h + 0.3, 3.5)
+        approach_for_pick = min(pick_h + self.approach_offset, 3.5)
         self._set_target(
             arm_yaw=yaw,
             arm_elbow=elbow,
