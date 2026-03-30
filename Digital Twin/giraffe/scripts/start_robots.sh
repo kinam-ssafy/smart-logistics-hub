@@ -102,55 +102,60 @@ echo "  PID: ${PIDS[-1]}"
 sleep 2  # endpoint 초기화 대기
 
 # -----------------------------------------------------------------
-# 2. Nav2 스택 (로봇별, 웨이브 병렬 실행)
+# 2. Nav2 스택 — 비활성화 (Unity 직접 이동 방식으로 전환)
 # -----------------------------------------------------------------
-echo ""
-WAVE_SIZE=5
-echo "[2/3] Nav2 스택 시작 ($N 대, 웨이브 ${WAVE_SIZE}대씩)..."
-
-for i in $(seq 1 $N); do
-    NS=$(printf 'robot_%02d' $i)
-    RVIZ_FLAG="false"
-    if [[ $i -eq 1 && "$ENABLE_RVIZ" == "true" ]]; then
-        RVIZ_FLAG="true"
-    fi
-
-    echo "  Nav2 [$NS] 시작 (use_rviz=$RVIZ_FLAG)..."
-    ros2 launch giraffe_nav2 giraffe_nav2.launch.py \
-        robot_namespace:=$NS \
-        use_rviz:=$RVIZ_FLAG &
-    PIDS+=($!)
-    echo "    PID: ${PIDS[-1]}"
-
-    # 웨이브 단위로만 대기 (OS 부하 분산)
-    if (( i % WAVE_SIZE == 0 )); then
-        echo "  --- 웨이브 $(( i / WAVE_SIZE )) 완료, 안정화 대기 (5초) ---"
-        sleep 5
-    fi
-done
-# 마지막 웨이브 잔여분 안정화
-if (( N % WAVE_SIZE != 0 )); then
-    sleep 5
-fi
-
+# Nav2를 제거하고 Unity WaypointNavigator로 직접 이동하므로
+# Nav2 launch, AMCL 초기 위치 설정 모두 불필요.
+# 롤백 시 이 블록의 주석을 해제하면 됨.
 # -----------------------------------------------------------------
-# 2.5. AMCL 초기 위치 설정 (충전 구역 좌표, 병렬 실행)
-# -----------------------------------------------------------------
-echo ""
-echo "[2.5/3] AMCL 초기 위치 설정 ($N 대, 병렬)..."
-
-POSE_PIDS=()
-for i in $(seq 1 $N); do
-    NS=$(printf 'robot_%02d' $i)
-    echo "  initial_pose [$NS] cart_id=$i 설정 중..."
-    ros2 run giraffe_nav2 initial_pose_setter -- --ns $NS --cart-id $i &
-    POSE_PIDS+=($!)
-done
-# 전체 initial_pose 완료 대기
-for pid in "${POSE_PIDS[@]}"; do
-    wait "$pid" 2>/dev/null || true
-done
-echo "  초기 위치 설정 완료"
+#
+# echo ""
+# WAVE_SIZE=5
+# echo "[2/3] Nav2 스택 시작 ($N 대, 웨이브 ${WAVE_SIZE}대씩)..."
+#
+# for i in $(seq 1 $N); do
+#     NS=$(printf 'robot_%02d' $i)
+#     RVIZ_FLAG="false"
+#     if [[ $i -eq 1 && "$ENABLE_RVIZ" == "true" ]]; then
+#         RVIZ_FLAG="true"
+#     fi
+#
+#     echo "  Nav2 [$NS] 시작 (use_rviz=$RVIZ_FLAG)..."
+#     ros2 launch giraffe_nav2 giraffe_nav2.launch.py \
+#         robot_namespace:=$NS \
+#         use_rviz:=$RVIZ_FLAG &
+#     PIDS+=($!)
+#     echo "    PID: ${PIDS[-1]}"
+#
+#     # 웨이브 단위로만 대기 (OS 부하 분산)
+#     if (( i % WAVE_SIZE == 0 )); then
+#         echo "  --- 웨이브 $(( i / WAVE_SIZE )) 완료, 안정화 대기 (5초) ---"
+#         sleep 5
+#     fi
+# done
+# # 마지막 웨이브 잔여분 안정화
+# if (( N % WAVE_SIZE != 0 )); then
+#     sleep 5
+# fi
+#
+# # -----------------------------------------------------------------
+# # 2.5. AMCL 초기 위치 설정 (충전 구역 좌표, 병렬 실행)
+# # -----------------------------------------------------------------
+# echo ""
+# echo "[2.5/3] AMCL 초기 위치 설정 ($N 대, 병렬)..."
+#
+# POSE_PIDS=()
+# for i in $(seq 1 $N); do
+#     NS=$(printf 'robot_%02d' $i)
+#     echo "  initial_pose [$NS] cart_id=$i 설정 중..."
+#     ros2 run giraffe_nav2 initial_pose_setter -- --ns $NS --cart-id $i &
+#     POSE_PIDS+=($!)
+# done
+# # 전체 initial_pose 완료 대기
+# for pid in "${POSE_PIDS[@]}"; do
+#     wait "$pid" 2>/dev/null || true
+# done
+# echo "  초기 위치 설정 완료"
 
 # -----------------------------------------------------------------
 # 3. giraffe_robot (FMS gRPC 연동)

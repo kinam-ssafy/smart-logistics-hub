@@ -32,17 +32,29 @@ namespace GiraffeBot.ROS2
 
         ROSConnection ros;
 
+        // ── TeleportRoot 물체 이탈 방지 ──
+        TeleportItemCatcher itemCatcher;
+
         // ── 아이템 접착 상태 ──
         Transform attachedItem;
         Rigidbody attachedRb;
         bool attachedWasKinematic;
         Vector3 attachOffset;
+        Quaternion attachRotOffset;
         Collider[] attachedItemColliders;
+
+        // ── 직전 release 아이템 참조 (clear_gripper용) ──
+        Collider[] lastReleasedItemColliders;
+
+        // ── catch_placed 대기 중인 아이템 참조 ──
+        Transform pendingCatchItem;
 
         void Start()
         {
             if (toteGripper == null)
-                toteGripper = FindObjectOfType<RobotToteGripper>();
+                toteGripper = GetComponentInChildren<RobotToteGripper>();
+            if (toteGripper == null)
+                toteGripper = transform.root.GetComponentInChildren<RobotToteGripper>();
 
             // gripper tip 자동 탐색 (wrist_roll)
             if (gripperTip == null)
@@ -78,6 +90,11 @@ namespace GiraffeBot.ROS2
                 else
                     Debug.LogWarning("[ToteGripSub] arm pivot not found!");
             }
+
+            // TeleportRoot 물체 이탈 방지 — 로봇 루트에서 탐색
+            itemCatcher = transform.root.GetComponentInChildren<TeleportItemCatcher>();
+            if (itemCatcher != null)
+                Debug.Log("[ToteGripSub] TeleportItemCatcher 연동 완료");
 
             ros = ROSConnection.GetOrCreateInstance();
             ros.Subscribe<StringMsg>(topicName, OnToteGripCommand);
@@ -115,7 +132,27 @@ namespace GiraffeBot.ROS2
                     AttachNearestItem();
                     break;
                 case "release_item":
+                    // 물체 참조를 저장 (catch_placed에서 사용)
+                    pendingCatchItem = attachedItem;
                     ReleaseAttachedItem();
+                    break;
+                case "clear_gripper":
+                    ClearGripperCollision();
+                    break;
+                case "catch_placed":
+                    // RETURN_HOME 완료 후: 대기 중인 아이템을 즉시 로봇 자식으로 편입
+                    if (itemCatcher != null && pendingCatchItem != null)
+                    {
+                        itemCatcher.CatchImmediate(pendingCatchItem);
+                        Debug.Log($"[ToteGripSub] catch_placed → '{pendingCatchItem.name}' 편입");
+                    }
+                    pendingCatchItem = null;
+                    break;
+                case "release_caught":
+                    // 반출 구역 도착 시: 캐치된 물체를 해제 + 삭제
+                    if (itemCatcher != null)
+                        itemCatcher.DestroyCaughtItems();
+                    Debug.Log("[ToteGripSub] release_caught → 캐치 물체 삭제");
                     break;
                 default:
                     Debug.LogWarning($"[ToteGripSub] Unknown command: '{cmd}'");
@@ -266,9 +303,10 @@ namespace GiraffeBot.ROS2
 
         void LateUpdate()
         {
-            // 접착된 아이템 위치 추적
+            // 접착된 아이템 위치+회전 추적
             if (attachedItem == null) return;
-            attachedItem.position = gripperTip.position + attachOffset;
+            attachedItem.position = gripperTip.position + gripperTip.rotation * attachOffset;
+            attachedItem.rotation = gripperTip.rotation * attachRotOffset;
         }
 
         void AttachNearestItem()
@@ -325,7 +363,8 @@ namespace GiraffeBot.ROS2
                 attachedWasKinematic = attachedRb.isKinematic;
                 attachedRb.isKinematic = true;
             }
-            attachOffset = best.position - gripperTip.position;
+            attachOffset = Quaternion.Inverse(gripperTip.rotation) * (best.position - gripperTip.position);
+            attachRotOffset = Quaternion.Inverse(gripperTip.rotation) * best.rotation;
 
             // 접착 중 아이템 콜라이더 비활성화 (모든 물리충돌 차단)
             attachedItemColliders = best.GetComponentsInChildren<Collider>();
@@ -353,6 +392,9 @@ namespace GiraffeBot.ROS2
                 foreach (var col in attachedItemColliders)
                     if (col != null) col.enabled = true;
             }
+
+            // clear_gripper에서 사용할 참조 저장
+            lastReleasedItemColliders = attachedItemColliders;
             attachedItemColliders = null;
 
             // 토트 계층에서 분리 → 월드 루트로 이동 (토트 반납 시 같이 안 움직이게)
@@ -365,7 +407,52 @@ namespace GiraffeBot.ROS2
             attachedItem = null;
             attachedRb = null;
 
-            Debug.Log($"[ToteGripSub] Released '{itemName}' (detached from tote)");
+            Debug.Log($"[ToteGripSub] Released '{itemName}' (awaiting clear_gripper)");
+        }
+
+        void ClearGripperCollision()
+        {
+            if (lastReleasedItemColliders == null || gripperTip == null)
+            {
+                Debug.Log("[ToteGripSub] No released item to clear");
+                return;
+            }
+
+            Collider[] gripperColliders = gripperTip.GetComponentsInChildren<Collider>();
+            foreach (var itemCol in lastReleasedItemColliders)
+            {
+                if (itemCol == null) continue;
+                foreach (var gripCol in gripperColliders)
+                {
+                    if (gripCol == null) continue;
+                    Physics.IgnoreCollision(itemCol, gripCol, true);
+                }
+            }
+
+            Debug.Log($"[ToteGripSub] Gripper↔item collision ignored");
+
+            // 2초 후 충돌 복구
+            StartCoroutine(RestoreCollision(lastReleasedItemColliders, gripperColliders));
+            lastReleasedItemColliders = null;
+        }
+
+        System.Collections.IEnumerator RestoreCollision(
+            Collider[] itemColliders, Collider[] gripColliders)
+        {
+            yield return new WaitForSeconds(2.0f);
+
+            if (itemColliders == null || gripColliders == null) yield break;
+
+            foreach (var itemCol in itemColliders)
+            {
+                if (itemCol == null) continue;
+                foreach (var gripCol in gripColliders)
+                {
+                    if (gripCol == null) continue;
+                    Physics.IgnoreCollision(itemCol, gripCol, false);
+                }
+            }
+            Debug.Log("[ToteGripSub] Gripper collision restored");
         }
 
         void PublishResponse(string json)

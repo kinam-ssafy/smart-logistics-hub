@@ -100,7 +100,7 @@ controller_server:
     grid_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"
       stateful: true
-      xy_goal_tolerance: 0.25          # [v4] 25cm (오버슈팅 방지 + 대형 로봇)
+      xy_goal_tolerance: 0.10          # [v8] 10cm (좁은 통로 정밀 도착)
       yaw_goal_tolerance: 3.14         # [v3] 옴니: 차체 회전 없으므로 yaw 무시 (π rad)
 
     FollowPath:
@@ -127,7 +127,7 @@ controller_server:
       linear_granularity: 0.05
       angular_granularity: 0.025
       transform_tolerance: 1.0         # [v7] 멀티로봇 TF 지연 허용 (0.5→1.0)
-      xy_goal_tolerance: 0.25          # [v4] goal checker와 통일
+      xy_goal_tolerance: 0.10          # [v8] goal checker와 통일
       trans_stopped_velocity: 0.15
       short_circuit_trajectory_evaluation: true
       stateful: true
@@ -136,9 +136,12 @@ controller_server:
         - "BaseObstacle"
         - "PathDist"
         - "GoalDist"
-      BaseObstacle.scale: 0.04
+        - "PathAlign"                    # [v8] 경로 중앙선 정렬 → 좁은 통로 안전
+      BaseObstacle.scale: 0.15           # [v8] 장애물 회피 강화 (0.04→0.15)
       PathDist.scale: 32.0
-      GoalDist.scale: 32.0
+      GoalDist.scale: 24.0              # [v8] 목표 도달 욕구 완화 (32→24)
+      PathAlign.scale: 24.0             # [v8] 경로 중앙 정렬
+      PathAlign.forward_point_distance: 0.5
 
 # --- Planner Server ---
 # [v2] 격자 1칸이므로 글로벌 플래너는 경량 검증 역할
@@ -186,8 +189,8 @@ local_costmap:
           inf_is_valid: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0       # [v3] 대형 로봇에 맞춰 완만한 감쇠
-        inflation_radius: 1.0          # [v3] 차체 크기 고려 (1.0m)
+        cost_scaling_factor: 8.0       # [v8] 급격한 감쇠 → 벽 근처만 고비용
+        inflation_radius: 0.4          # [v8] 좁은 통로 경로 생성 가능 (1.0→0.4)
       always_send_full_costmap: true
 
 # --- Global Costmap ---
@@ -223,8 +226,8 @@ global_costmap:
           inf_is_valid: true
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
-        cost_scaling_factor: 3.0       # [v3] 대형 로봇
-        inflation_radius: 1.0          # [v3] 차체 크기 고려
+        cost_scaling_factor: 8.0       # [v8] 급격한 감쇠 → 벽 근처만 고비용
+        inflation_radius: 0.4          # [v8] 좁은 통로 경로 생성 가능 (1.0→0.4)
       always_send_full_costmap: true
 
 # --- Behavior Server (Recovery) ---

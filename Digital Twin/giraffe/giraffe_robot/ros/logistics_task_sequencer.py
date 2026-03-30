@@ -91,8 +91,8 @@ HOME_POSITION = [0.0] * NUM_JOINTS
 # 관절별 보간 속도 (C# LogisticsTaskSequencer와 동일)
 # prismatic: m/s,  revolute: rad/s
 JOINT_SPEEDS = [
-    0.9,                    # slot_carriage   (m/s)
-    0.9,                    # arm_carriage    (m/s)
+    1.1,                    # slot_carriage   (m/s)
+    1.1,                    # arm_carriage    (m/s)
     math.radians(45),       # arm_yaw         (rad/s)
     math.radians(45),       # arm_elbow       (rad/s)
     math.radians(60),       # wrist_roll      (rad/s)
@@ -100,8 +100,8 @@ JOINT_SPEEDS = [
     math.radians(90),       # gripper_left    (rad/s)
     math.radians(90),       # gripper_right2  (rad/s)
     math.radians(90),       # gripper_left2   (rad/s)
-    0.9,                    # tote_slide_left (m/s)
-    0.9,                    # tote_slide_right(m/s)
+    1.1,                    # tote_slide_left (m/s)
+    1.1,                    # tote_slide_right(m/s)
     math.radians(60),       # scanner_yaw     (rad/s)
     math.radians(60),       # scanner_arm2    (rad/s)
 ]
@@ -147,13 +147,14 @@ class LogisticsTaskSequencer(Node):
         # ── 기존 Parameters ──
         self.declare_parameter('robot_namespace', 'robot_01')
         self.declare_parameter('publish_rate', 10.0)
-        self.declare_parameter('position_threshold', 0.035)   # ~2° revolute / 3.5cm prismatic
+        self.declare_parameter('position_threshold', 0.2)     # ~5.7° revolute / 10cm prismatic
         self.declare_parameter('tier_heights', [0.675, 1.593, 2.5, 3.3, 4.2])
         self.declare_parameter('slot_carriage_world_offset', 0.48)
         # ── 각 층별 slot_carriage 정확한 값 (직접 캘리브레이션) ──
         self.declare_parameter('slot_targets', [0.18, 1.11, 2.0, 2.93, 3.85])
         self.declare_parameter('target_tier', 2)
-        self.declare_parameter('slide_extension', 1.74)  # 실제 관절 리밋 ~1.738
+        self.declare_parameter('slide_extension', 1.7)  # 실제 관절 리밋 ~1.738
+        self.declare_parameter('slide_timeout', 3.0)     # 슬라이드 확장/복귀 대기 시간 (초)
         self.declare_parameter('approach_height', 2.0)   # C# approachHeight=1.5 (slot 기준 상대높이)
         self.declare_parameter('place_height', 1.7)      # slot 기준 물건 놓는 높이
         # ── 기본 그리퍼 각도 (카메라 감지 실패 시 사용) ──
@@ -230,11 +231,13 @@ class LogisticsTaskSequencer(Node):
 
         # ── 동적 높이 파라미터 ──
         self.declare_parameter('pick_carriage_height', 1.5)      # 동적 계산 실패 시 fallback arm 값
-        self.declare_parameter('pick_height_offset', 0.05)       # 미사용 (레거시)
+        self.declare_parameter('pick_height_offset', 0.15)       # 미사용 (레거시)
         self.declare_parameter('gripper_tip_offset', 0.41)       # pick 시 tip_Y - obj_Y 목표값 (m). tier=2 캘리브레이션
-        self.declare_parameter('place_height_offset', 0.5)       # place arm = pick_h + 이 값 (m)
+        self.declare_parameter('place_height_offset', 0.8)       # place arm = pick_h + 이 값 (m)
         self.declare_parameter('arm_carriage_min', -1.0)         # arm_carriage 하한 (Unity joint limit)
         self.declare_parameter('arm_carriage_max', 4.5)          # arm_carriage 상한
+        self.declare_parameter('wrist_roll_ratio', 1.1)        # 가로/세로 판정 비율 (w*ratio < d → 세로)
+        self.declare_parameter('approach_offset', 0.5)         # pick 하강 전 접근 높이 오프셋 (m)
 
         # ── Place 위치 (opened box — 토트 반대편) ──
         self.declare_parameter('place_yaw_deg', -25)       # place arm1 각도 (기본/중앙)
@@ -259,6 +262,7 @@ class LogisticsTaskSequencer(Node):
         self.slot_targets = self.get_parameter('slot_targets').value
         self.target_tier = self.get_parameter('target_tier').value
         self.slide_ext = self.get_parameter('slide_extension').value
+        self.slide_timeout = self.get_parameter('slide_timeout').value
         self.approach_h = self.get_parameter('approach_height').value
         self.place_h = self.get_parameter('place_height').value
         self.grip_open = math.radians(self.get_parameter('gripper_open_angle_deg').value)
@@ -271,6 +275,8 @@ class LogisticsTaskSequencer(Node):
         self.place_height_offset = self.get_parameter('place_height_offset').value
         self.arm_min = self.get_parameter('arm_carriage_min').value
         self.arm_max = self.get_parameter('arm_carriage_max').value
+        self.wrist_roll_ratio = self.get_parameter('wrist_roll_ratio').value
+        self.approach_offset = self.get_parameter('approach_offset').value
 
         self.L1 = self.get_parameter('link_length1').value
         self.L2 = self.get_parameter('link_length2').value
@@ -1713,6 +1719,18 @@ class LogisticsTaskSequencer(Node):
                 f"[SEQ] ═══ Start {action.name} "
                 f"(tier={self.target_tier}, tierY={tier_y:.3f}, slot={slot_target:.3f}) ═══")
 
+            # ── DROPOFF: 리프트 없이 적재 물체만 해제+삭제 ──
+            if action == ActionType.DROPOFF:
+                self._set_state(TaskState.RELEASE_TOTE)
+                self._send_tote_grip('release_caught')
+                time.sleep(1.0)
+
+                self._set_state(TaskState.COMPLETE)
+                self._publish_status('complete:dropoff')
+                self._task_result_success = True
+                self._task_result_msg = 'complete:dropoff'
+                return
+
             # ── Step 5: 슬롯 + 팔 같이 리프트 (같은 높이로 동시 이동) ──
             self._set_state(TaskState.LIFT_TO_TIER)
             self._set_target(slot_carriage=slot_target, arm_carriage=slot_target)
@@ -1721,7 +1739,7 @@ class LogisticsTaskSequencer(Node):
             # ── Step 7: 슬라이드 확장 ──
             self._set_state(TaskState.EXTEND_SLIDE)
             self._set_target(tote_slide_left=self.slide_ext)
-            self._wait_for_arrival(timeout=15.0)
+            self._wait_for_arrival(timeout=self.slide_timeout)
 
             # ── Step 7b: 토트 그립 (슬라이드 안정화 후) ──
             self._set_state(TaskState.GRIP_TOTE)
@@ -1732,7 +1750,7 @@ class LogisticsTaskSequencer(Node):
             # ── Step 8: 슬라이드 복귀 ──
             self._set_state(TaskState.RETRACT_SLIDE)
             self._set_target(tote_slide_left=0.0)
-            self._wait_for_arrival(timeout=15.0)
+            self._wait_for_arrival(timeout=self.slide_timeout)
 
             # ── Step 9-11: Pick ──
             # 우선순위: VLA → Unity 쿼리 (메인) → 카메라 (대안) → Rule-based
@@ -1777,10 +1795,11 @@ class LogisticsTaskSequencer(Node):
                 self._wait_for_arrival(timeout=15.0)
                 time.sleep(0.3)
 
-                # 3. 접착 해제 → 그리퍼 열기
+                # 3. 접착 해제
                 self._send_tote_grip('release_item')
                 time.sleep(0.3)
 
+                # 4. 그리퍼 열기
                 place_open = self.grip_open  # 항상 최대(60°)로 열어서 확실히 놓기
                 self._set_target(
                     gripper_right=place_open,
@@ -1788,6 +1807,10 @@ class LogisticsTaskSequencer(Node):
                     gripper_right2=-place_open,
                     gripper_left2=place_open)
                 time.sleep(1.0)
+
+                # 5. 그리퍼↔아이템 충돌 무시 (끼임 방지, 팔 복귀 전에 호출)
+                self._send_tote_grip('clear_gripper')
+                time.sleep(0.3)
 
                 self.get_logger().info("[SEQ] ═══ Place Complete ═══")
 
@@ -1822,6 +1845,11 @@ class LogisticsTaskSequencer(Node):
             self._set_state(TaskState.RETURN_HOME)
             self._set_all_targets(HOME_POSITION)
             self._wait_for_arrival(timeout=20.0)
+
+            # ── 홈 복귀 완료 후: 놓인 물체를 로봇 자식으로 편입 (이동 시 이탈 방지) ──
+            if action == ActionType.PICKUP:
+                self._send_tote_grip('catch_placed')
+                time.sleep(0.5)
 
             self._set_state(TaskState.COMPLETE)
             self._publish_status(f"complete:{action.name.lower()}")
@@ -2205,13 +2233,13 @@ class LogisticsTaskSequencer(Node):
                 f"→ pick_carriage={pick_h:.3f}m")
 
             # 6. wrist_roll: 물체가 가로로 길면 0°, 세로로 길면 ±90°
-            if obj_d > obj_w * 1.3:
+            if obj_d > obj_w * self.wrist_roll_ratio:
                 wrist_roll = math.radians(90.0)
                 grip_width = obj_w  # 세로잡기니까 width로
                 open_angle, close_angle = self._compute_gripper_angles(grip_width)
                 self.get_logger().info(
                     f"[PICK] 세로 물체 → wrist_roll=90° grip_w={grip_width:.3f}m")
-            elif obj_w > obj_d * 1.3:
+            elif obj_w > obj_d * self.wrist_roll_ratio:
                 wrist_roll = 0.0
                 self.get_logger().info(
                     f"[PICK] 가로 물체 → wrist_roll=0° grip_w={grip_width:.3f}m")
@@ -2240,7 +2268,7 @@ class LogisticsTaskSequencer(Node):
         # 7b. 접근 (approach height에서 IK 위치로)
         self._set_state(TaskState.IK_APPROACH)
         # approach: pick_h보다 0.3m 위 (충돌 방지)
-        approach_for_pick = min(pick_h + 0.3, 3.5)
+        approach_for_pick = min(pick_h + self.approach_offset, 3.5)
         self._set_target(
             arm_yaw=yaw,
             arm_elbow=elbow,

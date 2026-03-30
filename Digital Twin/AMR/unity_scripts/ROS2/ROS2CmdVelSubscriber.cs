@@ -80,8 +80,10 @@ namespace GiraffeBot.ROS2
             Vector3 localVel = new Vector3(-navLinY, 0f, navLinX);
             Vector3 worldVel = fixedRotation * localVel;
 
+            Vector3 displacement = worldVel * dt;
+
             rootBody.TeleportRoot(
-                rootBody.transform.position + worldVel * dt,
+                rootBody.transform.position + displacement,
                 fixedRotation);  // 방향 항상 고정
         }
     }

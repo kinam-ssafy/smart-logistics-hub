@@ -49,7 +49,7 @@ namespace GiraffeBot.ROS2
         void Start()
         {
             FindJoints();
-            RegisterServices();
+            // RegisterServices();  // Python 시퀀서와 이중 등록 충돌 방지
             RegisterToteQuery();
         }
 

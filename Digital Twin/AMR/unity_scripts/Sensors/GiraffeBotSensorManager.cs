@@ -163,6 +163,23 @@ namespace GiraffeBot.Sensors
             if (cmdVelSub == null)
                 cmdVelSub = gameObject.AddComponent<ROS2.ROS2CmdVelSubscriber>();
             cmdVelSub.robotNamespace = robotNamespace;
+
+            // Picking 관련 스크립트 네임스페이스 자동 주입
+            var jointSub = gameObject.GetComponent<ROS2.ROS2JointStateSubscriber>();
+            if (jointSub != null)
+                jointSub.topicName = $"/{robotNamespace}/joint_cmds";
+
+            var jointPub = gameObject.GetComponent<ROS2.ROS2JointStatePublisher>();
+            if (jointPub != null)
+                jointPub.topicName = $"/{robotNamespace}/joint_states";
+
+            var toteGrip = gameObject.GetComponent<ROS2.ROS2ToteGripSubscriber>();
+            if (toteGrip != null)
+            {
+                toteGrip.topicName = $"/{robotNamespace}/tote_grip";
+                toteGrip.queryTopicName = $"/{robotNamespace}/tote_objects_query";
+                toteGrip.responseTopicName = $"/{robotNamespace}/tote_objects";
+            }
         }
 
         private Lidar3D_OusterOS1 SetupOusterOS1(GameObject obj, string sensorName, string frameId)
