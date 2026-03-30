@@ -98,10 +98,12 @@ public class TeleportItemCatcher : MonoBehaviour
         foreach (var col in colliders)
             col.enabled = false;
 
-        item.SetParent(transform, worldPositionStays: true);
+        // slot_carriage의 자식으로 편입 — 슬롯 리프트 시 함께 이동
+        Transform catchParent = slotCarriage != null ? slotCarriage : transform;
+        item.SetParent(catchParent, worldPositionStays: true);
         caughtItems.Add(caught);
 
-        Debug.Log($"[ItemCatcher] CAUGHT '{item.name}' (총 {caughtItems.Count}개)");
+        Debug.Log($"[ItemCatcher] CAUGHT '{item.name}' → {catchParent.name} (총 {caughtItems.Count}개)");
     }
 
     /// <summary>
