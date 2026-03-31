@@ -1,8 +1,9 @@
+import json
 import math
 
 from rclpy.node import Node
 from geometry_msgs.msg import PoseStamped, Point
-from std_msgs.msg import ColorRGBA
+from std_msgs.msg import ColorRGBA, String
 from visualization_msgs.msg import Marker, MarkerArray
 
 from giraffe_robot.state import RobotState
@@ -29,6 +30,18 @@ class Navigator:
         self._result_sub = node.create_subscription(
             Point, 'nav_result', self._on_nav_result, 10)
 
+        # Unity 이동 파라미터 설정 (nav_config 토픽으로 1회 발행)
+        node.declare_parameter('robot_speed', 2.4)
+        node.declare_parameter('robot_acceleration', 3.0)
+        node.declare_parameter('robot_decel_distance', 3.5)
+        node.declare_parameter('robot_arrival_threshold', 0.1)
+        node.declare_parameter('robot_stuck_timeout', 10.0)
+
+        self._config_pub = node.create_publisher(String, 'nav_config', 10)
+        # 2초 후 1회 발행 (Unity 구독 준비 대기)
+        node.create_timer(2.0, self._publish_nav_config_once)
+        self._config_sent = False
+
         # 작업 실행기 (tote_align + Unity task 서비스 호출)
         self._executor = ActionExecutor(node, reporter, callback_group)
 
@@ -42,6 +55,26 @@ class Navigator:
         # 10Hz 루프
         node.create_timer(0.1, self._tick)
         self._logger.info('[Navigator] 초기화 완료 (Unity 직접 이동 모드)')
+
+    # ------------------------------------------------------------------
+    # Unity 이동 파라미터 1회 발행
+    # ------------------------------------------------------------------
+    def _publish_nav_config_once(self):
+        if self._config_sent:
+            return
+        self._config_sent = True
+
+        config = {
+            'max_speed': self._node.get_parameter('robot_speed').value,
+            'acceleration': self._node.get_parameter('robot_acceleration').value,
+            'decel_distance': self._node.get_parameter('robot_decel_distance').value,
+            'arrival_threshold': self._node.get_parameter('robot_arrival_threshold').value,
+            'stuck_timeout': self._node.get_parameter('robot_stuck_timeout').value,
+        }
+        msg = String()
+        msg.data = json.dumps(config)
+        self._config_pub.publish(msg)
+        self._logger.info(f'[Navigator] nav_config 발행: {msg.data}')
 
     # ------------------------------------------------------------------
     # 메인 루프 (10Hz)

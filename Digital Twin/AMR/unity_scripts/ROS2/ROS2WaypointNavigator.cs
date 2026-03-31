@@ -1,6 +1,7 @@
 using UnityEngine;
 using Unity.Robotics.ROSTCPConnector;
 using RosMessageTypes.Geometry;
+using RosMessageTypes.Std;
 
 namespace GiraffeBot.ROS2
 {
@@ -8,16 +9,20 @@ namespace GiraffeBot.ROS2
     /// Nav2 없이 ROS2 target_pose를 받아 Unity 내에서 직접 이동.
     /// TeleportRoot로 직선 이동 (충돌 감지 없음).
     /// 도착 시 nav_result 토픽으로 실제 도착 위치를 발행.
+    ///
+    /// 이동 파라미터는 /{ns}/nav_config (String, JSON) 토픽으로 런타임 설정 가능:
+    ///   {"max_speed":2.4, "acceleration":3.0, "decel_distance":3.5,
+    ///    "arrival_threshold":0.1, "stuck_timeout":10.0}
     /// </summary>
     public class ROS2WaypointNavigator : MonoBehaviour
     {
         [Header("ROS2 Configuration")]
         public string robotNamespace = "robot_01";
 
-        [Header("Motion Control")]
-        public float maxSpeed = 1.2f;
-        public float acceleration = 2.0f;
-        public float decelDistance = 1.5f;
+        [Header("Motion Control (defaults — overridden by nav_config topic)")]
+        public float maxSpeed = 2.4f;
+        public float acceleration = 3.0f;
+        public float decelDistance = 3.5f;
         public float arrivalThreshold = 0.1f;
 
         [Header("Stuck Detection")]
@@ -63,11 +68,49 @@ namespace GiraffeBot.ROS2
             string targetTopic = $"/{robotNamespace}/target_pose";
             ros.Subscribe<PointMsg>(targetTopic, OnTargetPoseReceived);
 
+            // nav_config 구독 (JSON 문자열로 이동 파라미터 수신)
+            string configTopic = $"/{robotNamespace}/nav_config";
+            ros.Subscribe<StringMsg>(configTopic, OnNavConfigReceived);
+
             // nav_result 발행 (도착 시 실제 위치를 ROS 좌표로)
             string resultTopic = $"/{robotNamespace}/nav_result";
             ros.RegisterPublisher<PointMsg>(resultTopic);
 
             Debug.Log($"[{robotNamespace}] WaypointNavigator: listening on {targetTopic}");
+            Debug.Log($"[{robotNamespace}] WaypointNavigator: config on {configTopic}");
+            Debug.Log($"[{robotNamespace}] WaypointNavigator: speed={maxSpeed} accel={acceleration} decel={decelDistance}");
+        }
+
+        private void OnNavConfigReceived(StringMsg msg)
+        {
+            try
+            {
+                var json = JsonUtility.FromJson<NavConfig>(msg.data);
+
+                if (json.max_speed > 0f) maxSpeed = json.max_speed;
+                if (json.acceleration > 0f) acceleration = json.acceleration;
+                if (json.decel_distance > 0f) decelDistance = json.decel_distance;
+                if (json.arrival_threshold > 0f) arrivalThreshold = json.arrival_threshold;
+                if (json.stuck_timeout > 0f) stuckTimeout = json.stuck_timeout;
+
+                Debug.Log($"[{robotNamespace}] NavConfig applied: " +
+                          $"speed={maxSpeed} accel={acceleration} decel={decelDistance} " +
+                          $"arrival={arrivalThreshold} stuck={stuckTimeout}");
+            }
+            catch (System.Exception e)
+            {
+                Debug.LogWarning($"[{robotNamespace}] NavConfig parse error: {e.Message}");
+            }
+        }
+
+        [System.Serializable]
+        private class NavConfig
+        {
+            public float max_speed;
+            public float acceleration;
+            public float decel_distance;
+            public float arrival_threshold;
+            public float stuck_timeout;
         }
 
         private void OnTargetPoseReceived(PointMsg msg)
