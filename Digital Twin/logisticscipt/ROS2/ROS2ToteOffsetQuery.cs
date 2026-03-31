@@ -65,21 +65,22 @@ namespace GiraffeBot.ROS2
             if (msg.data.Trim().ToLower() != "query") return;
 
             var ci = CultureInfo.InvariantCulture;
-            Vector3 slidePos = slideCenter.position;
+            Vector3 robotCenter = transform.root.position;  // 로봇 루트 중심으로 토트 탐색
+            Vector3 slidePos = slideCenter.position;         // 오프셋 계산은 슬라이드 기준
 
             // 씬에서 토트 검색 (Collider가 있는 오브젝트만)
             Transform nearest = null;
             float nearestDist = float.MaxValue;
 
-            // Items_Group이 아닌 토트 본체만 대상
-            foreach (var col in Physics.OverlapSphere(slidePos, searchRadius))
+            // Items_Group이 아닌 토트 본체만 대상 — 로봇 루트 중심으로 탐색
+            foreach (var col in Physics.OverlapSphere(robotCenter, searchRadius))
             {
                 GameObject obj = col.gameObject;
                 if (!obj.name.Contains(toteNameFilter)) continue;
                 // Items_Group 등 자식은 제외
                 if (obj.name.Contains("Items_Group")) continue;
 
-                float dist = Vector3.Distance(slidePos, obj.transform.position);
+                float dist = Vector3.Distance(robotCenter, obj.transform.position);
                 if (dist < nearestDist)
                 {
                     nearestDist = dist;
