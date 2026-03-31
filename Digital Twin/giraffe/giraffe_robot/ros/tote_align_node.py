@@ -24,13 +24,14 @@ from rclpy.executors import MultiThreadedExecutor
 
 from sensor_msgs.msg import CompressedImage
 from geometry_msgs.msg import Twist
-from std_msgs.msg import Bool
+from std_msgs.msg import Bool, String
 from std_srvs.srv import Trigger
 
 import numpy as np
 import cv2
 import time
 import math
+import json
 
 
 class ToteAlignNode(Node):
@@ -48,8 +49,12 @@ class ToteAlignNode(Node):
         self.declare_parameter('target_offset_px', 140)   # slide 오프셋 보정 (양수=오른쪽)
         self.declare_parameter('miss_tolerance', 3)      # 마커 미감지 허용 연속 프레임 수
         self.declare_parameter('ema_alpha', 0.4)        # 마커 위치 EMA 필터 계수 (0~1, 작을수록 안정)
-        # ── Phase 1: 하드코딩 이동 파라미터 ──
-        self.declare_parameter('hardcoded_speed', -0.4)   # linear.y (m/s), 음수=왼쪽
+        # ── Phase 1: Unity 오프셋 기반 이동 파라미터 ──
+        self.declare_parameter('align_speed', 0.4)         # 오프셋 이동 속도 (m/s)
+        self.declare_parameter('offset_query_timeout', 3.0) # Unity 오프셋 쿼리 타임아웃 (초)
+        self.declare_parameter('offset_sign', -1.0)        # 오프셋→cmd_vel 부호 보정 (로봇 방향에 따라 ±1)
+        # ── Fallback: 하드코딩 이동 파라미터 ──
+        self.declare_parameter('hardcoded_speed', -0.4)    # linear.y (m/s), 음수=왼쪽
         self.declare_parameter('hardcoded_duration', 1.7)  # 이동 시간 (초)
 
         self.ns = self.get_parameter('robot_namespace').value
@@ -61,12 +66,16 @@ class ToteAlignNode(Node):
         self.target_offset_px = self.get_parameter('target_offset_px').value
         self.miss_tolerance = self.get_parameter('miss_tolerance').value
         self.ema_alpha = self.get_parameter('ema_alpha').value
+        self.align_speed = self.get_parameter('align_speed').value
+        self.offset_query_timeout = self.get_parameter('offset_query_timeout').value
+        self.offset_sign = self.get_parameter('offset_sign').value
         self.hardcoded_speed = self.get_parameter('hardcoded_speed').value
         self.hardcoded_duration = self.get_parameter('hardcoded_duration').value
 
         # ── State ──
         self.latest_image = None
         self.aligning = False
+        self._tote_offset_data = None
 
         self.cb_group = ReentrantCallbackGroup()
 
@@ -84,6 +93,14 @@ class ToteAlignNode(Node):
         # ── Publish: 카메라 ON/OFF ──
         self.cam_enable_pub = self.create_publisher(
             Bool, f'/{self.ns}/front_camera/enable', 10)
+
+        # ── Publish/Subscribe: Unity 오프셋 쿼리 ──
+        self.offset_query_pub = self.create_publisher(
+            String, f'/{self.ns}/tote_offset_query', 10)
+        self.offset_sub = self.create_subscription(
+            String, f'/{self.ns}/tote_offset',
+            self._on_tote_offset, 10,
+            callback_group=self.cb_group)
 
         # ── Service: bridge에서 호출하는 정렬 트리거 ──
         self.align_srv = self.create_service(
@@ -105,6 +122,37 @@ class ToteAlignNode(Node):
         img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
         if img is not None:
             self.latest_image = img
+
+    def _on_tote_offset(self, msg):
+        try:
+            self._tote_offset_data = json.loads(msg.data)
+        except json.JSONDecodeError:
+            self.get_logger().warn(f'[ToteAlign] Invalid offset JSON: {msg.data}')
+
+    def _query_tote_offset(self):
+        """Unity에 토트 오프셋 쿼리 → 응답 대기 → offset(m) 반환 or None"""
+        self._tote_offset_data = None
+        query_msg = String(data='query')
+        self.offset_query_pub.publish(query_msg)
+
+        t0 = time.time()
+        while time.time() - t0 < self.offset_query_timeout:
+            if self._tote_offset_data is not None:
+                data = self._tote_offset_data
+                if data.get('found', False):
+                    offset = data['offset']
+                    tote_name = data.get('tote', '?')
+                    self.get_logger().info(
+                        f'[ToteAlign] Unity offset: {offset:.4f}m (tote={tote_name})')
+                    return offset
+                else:
+                    self.get_logger().warn('[ToteAlign] Unity: no tote found')
+                    return None
+            time.sleep(0.05)
+
+        self.get_logger().warn(
+            f'[ToteAlign] Offset query timeout ({self.offset_query_timeout}s)')
+        return None
 
     # =================================================================
     #  Camera control (Unity 쪽 Bool 토픽)
@@ -278,11 +326,37 @@ class ToteAlignNode(Node):
     # =================================================================
 
     def _run_alignment(self):
-        # ── Phase 1: 하드코딩 이동 (카메라 없이) ──
-        self.get_logger().info(
-            f'[ToteAlign] Phase1: 하드코딩 이동 speed={self.hardcoded_speed} '
-            f'duration={self.hardcoded_duration}s')
+        # ── Phase 1: Unity 오프셋 기반 이동 ──
+        offset = self._query_tote_offset()
 
+        if offset is not None:
+            # 오프셋 기반 이동: offset(m) → 이동 시간 계산
+            distance = abs(offset)
+            if distance < 0.01:
+                self.get_logger().info('[ToteAlign] 오프셋 < 1cm, 이동 불필요')
+                return True, f'Already aligned (offset={offset:.4f}m)'
+
+            duration = distance / self.align_speed
+            direction = self.offset_sign * (1.0 if offset > 0 else -1.0)
+            vel = direction * self.align_speed
+
+            self.get_logger().info(
+                f'[ToteAlign] 오프셋 이동: offset={offset:.4f}m '
+                f'vel={vel:.3f}m/s duration={duration:.2f}s')
+
+            twist = Twist()
+            twist.linear.y = vel
+            t0 = time.time()
+            while time.time() - t0 < duration:
+                self.cmd_vel_pub.publish(twist)
+                time.sleep(0.05)
+
+            self.cmd_vel_pub.publish(Twist())
+            self.get_logger().info('[ToteAlign] 오프셋 이동 완료')
+            return True, f'Offset aligned ({offset:.4f}m)'
+
+        # ── Fallback: 하드코딩 이동 ──
+        self.get_logger().warn('[ToteAlign] 오프셋 쿼리 실패 → 하드코딩 fallback')
         twist = Twist()
         twist.linear.y = self.hardcoded_speed
         t0 = time.time()
@@ -290,8 +364,9 @@ class ToteAlignNode(Node):
             self.cmd_vel_pub.publish(twist)
             time.sleep(0.05)
 
-        self.cmd_vel_pub.publish(Twist())  # 정지
-        self.get_logger().info('[ToteAlign] Phase1 완료')
+        self.cmd_vel_pub.publish(Twist())
+        self.get_logger().info('[ToteAlign] 하드코딩 이동 완료')
+        return True, 'Hardcoded fallback done'
 
         # ── Phase 2: 카메라 기반 미세 정렬 (선택적) ──
         # ok, msg = self._run_camera_alignment()
@@ -299,8 +374,6 @@ class ToteAlignNode(Node):
         #     return True, f'Camera aligned: {msg}'
         # self.get_logger().warn(f'[ToteAlign] 카메라 정렬 실패 ({msg}), Phase1 이동만으로 진행')
         # return True, f'Hardcoded move done (camera failed: {msg})'
-
-        return True, 'Hardcoded left move done'
 
     def _run_camera_alignment(self):
         """카메라 기반 마커 정렬 (Phase 2)"""
