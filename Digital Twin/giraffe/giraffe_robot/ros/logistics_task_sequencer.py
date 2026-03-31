@@ -233,7 +233,7 @@ class LogisticsTaskSequencer(Node):
         self.declare_parameter('pick_carriage_height', 1.5)      # 동적 계산 실패 시 fallback arm 값
         self.declare_parameter('pick_height_offset', 0.15)       # 미사용 (레거시)
         self.declare_parameter('gripper_tip_offset', 0.41)       # pick 시 tip_Y - obj_Y 목표값 (m). tier=2 캘리브레이션
-        self.declare_parameter('place_height_offset', 0.8)       # place arm = pick_h + 이 값 (m)
+        self.declare_parameter('place_height_offset', 0.6)       # place arm = pick_h + 이 값 (m)
         self.declare_parameter('arm_carriage_min', -1.0)         # arm_carriage 하한 (Unity joint limit)
         self.declare_parameter('arm_carriage_max', 4.5)          # arm_carriage 상한
         self.declare_parameter('wrist_roll_ratio', 1.1)        # 가로/세로 판정 비율 (w*ratio < d → 세로)
