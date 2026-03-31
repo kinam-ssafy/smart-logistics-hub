@@ -33,7 +33,7 @@ class Navigator:
         # Unity 이동 파라미터 설정 (nav_config 토픽으로 1회 발행)
         node.declare_parameter('robot_speed', 2.4)
         node.declare_parameter('robot_acceleration', 3.0)
-        node.declare_parameter('robot_decel_distance', 3.5)
+        node.declare_parameter('robot_decel_distance', 2.5)
         node.declare_parameter('robot_arrival_threshold', 0.1)
         node.declare_parameter('robot_stuck_timeout', 10.0)
 
