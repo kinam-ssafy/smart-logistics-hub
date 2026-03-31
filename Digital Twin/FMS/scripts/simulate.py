@@ -178,13 +178,19 @@ def ask_first_order_shelf(conn) -> list[int] | None:
     return [item1, item2]
 
 
-def load_item_ids(conn, categories: list[str] | None = None) -> list[int]:
-    """items 테이블에서 item_id 목록 조회. categories 지정 시 해당 카테고리만 필터링."""
+def load_item_ids(conn, categories: list[str] | None = None, exclude_categories: list[str] | None = None) -> list[int]:
+    """items 테이블에서 item_id 목록 조회.
+    categories 지정 시 해당 카테고리만, exclude_categories 지정 시 해당 카테고리 제외."""
     with conn.cursor() as cur:
         if categories:
             cur.execute(
                 "SELECT item_id FROM items WHERE category_code = ANY(%s)",
                 (categories,),
+            )
+        elif exclude_categories:
+            cur.execute(
+                "SELECT item_id FROM items WHERE category_code != ALL(%s)",
+                (exclude_categories,),
             )
         else:
             cur.execute("SELECT item_id FROM items")
@@ -357,8 +363,8 @@ def main():
     # ── 3. DB 연결 + items 로드 ──
     _conn = psycopg2.connect(DB_DSN)
     try:
-        item_ids = load_item_ids(_conn)
-        print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료")
+        item_ids = load_item_ids(_conn, exclude_categories=["F"])
+        print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료 (F 카테고리 제외)")
 
         # 첫 번째 주문용 선반 선택 (보라색 토트 F)
         first_order_items = ask_first_order_shelf(_conn)

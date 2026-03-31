@@ -840,15 +840,16 @@ export default function FMSDashboard() {
 
             {voiceOpen && (
               <div
-                className="absolute top-full right-0 mt-2 w-96 z-40
+                className="absolute top-full right-0 mt-2 z-40
                            bg-slate-900/98 backdrop-blur-md border border-white/[0.08]
                            rounded-2xl shadow-2xl shadow-black/60 overflow-hidden"
+                style={{ width: 'calc(48vw)', maxHeight: 'calc(85vh)' }}
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="p-4">
+                <div className="p-5 h-full">
                   <VoiceLogPanel
                     logs={voiceLogs}
-                    maxRows={8}
+                    maxRows={20}
                     onTTS={async (text) => {
                       const api = process.env.NEXT_PUBLIC_FMS_API_URL ?? ''
                       const res = await fetch(`${api}/api/tts`, {

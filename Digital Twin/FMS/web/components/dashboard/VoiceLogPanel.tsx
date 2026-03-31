@@ -65,7 +65,7 @@ export function VoiceLogPanel({
       </div>
 
       {/* Log list */}
-      <div className="flex flex-col gap-2 overflow-y-auto pr-0.5" style={{ maxHeight: `${maxRows * 56}px` }}>
+      <div className="flex flex-col gap-2 overflow-y-auto pr-0.5 flex-1" style={{ maxHeight: `${maxRows * 56}px` }}>
         {logs.length === 0 && (
           <span className="text-xs text-slate-600 bg-slate-800/60 rounded-md px-2 py-0.5">음성 로그 없음</span>
         )}
