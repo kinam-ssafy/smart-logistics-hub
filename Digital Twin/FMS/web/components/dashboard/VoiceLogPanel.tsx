@@ -39,7 +39,6 @@ export function VoiceLogPanel({
       if (onTTS) {
         await onTTS(trimmed)
       } else {
-        // TODO: 외부 TTS API 연결
         console.log('[TTS] 전송 예정:', trimmed)
       }
       setTtsText('')
@@ -55,7 +54,7 @@ export function VoiceLogPanel({
       className={`bg-slate-900 border border-white/[0.06] rounded-2xl shadow-xl shadow-black/30 p-6 h-full flex flex-col gap-4${className ? ` ${className}` : ''}`}
     >
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between flex-shrink-0">
         <p className="text-[11px] font-bold tracking-widest uppercase text-slate-500">음성 로그</p>
         {logs.length > 0 && (
           <span className="text-xs text-teal-400 bg-teal-950/60 border border-teal-700/50 rounded-md px-2 py-0.5 font-semibold">
@@ -64,8 +63,8 @@ export function VoiceLogPanel({
         )}
       </div>
 
-      {/* Log list */}
-      <div className="flex flex-col gap-2 overflow-y-auto pr-0.5 flex-1" style={{ maxHeight: `${maxRows * 56}px` }}>
+      {/* Log list — flex-1 + min-h-0 로 스크롤 활성화 */}
+      <div className="flex flex-col gap-3 overflow-y-auto flex-1 min-h-0 pr-1">
         {logs.length === 0 && (
           <span className="text-xs text-slate-600 bg-slate-800/60 rounded-md px-2 py-0.5">음성 로그 없음</span>
         )}
@@ -74,20 +73,24 @@ export function VoiceLogPanel({
           return (
             <div
               key={log.id}
-              className={`flex gap-3 items-start rounded-xl border-l-2 px-3 py-2.5 ${isTts ? 'border-l-violet-500 bg-violet-950/30' : 'border-l-teal-500 bg-teal-950/30'}`}
+              className={`flex gap-2 items-end ${isTts ? 'flex-row-reverse' : 'flex-row'}`}
             >
-              <span className={`text-[10px] font-bold rounded px-1 py-0.5 flex-shrink-0 mt-0.5 bg-slate-800/60 tabular-nums leading-none ${isTts ? 'text-violet-400' : 'text-teal-400'}`}>
+              {/* 뱃지 */}
+              <span className={`text-[10px] font-bold rounded px-1.5 py-0.5 flex-shrink-0 mb-0.5 tabular-nums leading-none
+                ${isTts ? 'bg-violet-800/70 text-violet-200' : 'bg-teal-800/70 text-teal-200'}`}>
                 {isTts ? 'TTS' : 'STT'}
               </span>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs text-slate-600 ml-auto flex-shrink-0">
-                    {timeAgo(log.created_at)}
-                  </span>
+
+              {/* 말풍선 */}
+              <div className={`flex flex-col gap-0.5 max-w-[80%] ${isTts ? 'items-end' : 'items-start'}`}>
+                <div className={`rounded-2xl px-4 py-2.5
+                  ${isTts
+                    ? 'bg-violet-700/60 rounded-tr-sm'
+                    : 'bg-slate-700/70 rounded-tl-sm'
+                  }`}>
+                  <p className="text-sm font-bold text-white leading-snug">{log.text}</p>
                 </div>
-                <p className={`text-xs mt-1 leading-snug opacity-90 ${isTts ? 'text-violet-300' : 'text-teal-300'}`}>
-                  {log.text}
-                </p>
+                <span className="text-[10px] text-slate-500 px-1">{timeAgo(log.created_at)}</span>
               </div>
             </div>
           )
@@ -95,7 +98,7 @@ export function VoiceLogPanel({
       </div>
 
       {/* TTS input */}
-      <div className="pt-3 border-t border-white/[0.06]">
+      <div className="pt-3 border-t border-white/[0.06] flex-shrink-0">
         <p className="text-[10px] font-bold tracking-widest uppercase text-slate-500 mb-2">TTS 전송</p>
         <div className="flex gap-2">
           <input
