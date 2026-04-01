@@ -38,8 +38,8 @@ class Navigator:
         node.declare_parameter('robot_stuck_timeout', 10.0)
 
         self._config_pub = node.create_publisher(String, 'nav_config', 10)
-        # 2초 후 1회 발행 (Unity 구독 준비 대기)
-        node.create_timer(2.0, self._publish_nav_config_once)
+        # 2초마다 구독자 확인 → 구독자 있으면 발행 후 중지
+        self._config_timer = node.create_timer(2.0, self._try_publish_nav_config)
         self._config_sent = False
 
         # 작업 실행기 (tote_align + Unity task 서비스 호출)
@@ -59,10 +59,14 @@ class Navigator:
     # ------------------------------------------------------------------
     # Unity 이동 파라미터 1회 발행
     # ------------------------------------------------------------------
-    def _publish_nav_config_once(self):
+    def _try_publish_nav_config(self):
         if self._config_sent:
             return
-        self._config_sent = True
+
+        sub_count = self._config_pub.get_subscription_count()
+        if sub_count == 0:
+            self._logger.info('[Navigator] nav_config 대기 중 (subscribers=0)')
+            return
 
         config = {
             'max_speed': self._node.get_parameter('robot_speed').value,
@@ -74,7 +78,11 @@ class Navigator:
         msg = String()
         msg.data = json.dumps(config)
         self._config_pub.publish(msg)
-        self._logger.info(f'[Navigator] nav_config 발행: {msg.data}')
+        self._config_sent = True
+        self._config_timer.cancel()
+        self._logger.info(
+            f'[Navigator] ✔ nav_config 발행 완료 (subscribers={sub_count}) → {msg.data}'
+        )
 
     # ------------------------------------------------------------------
     # 메인 루프 (10Hz)
