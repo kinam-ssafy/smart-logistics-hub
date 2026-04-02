@@ -500,8 +500,9 @@ class ToteAlignNode(Node):
 #  main
 # =====================================================================
 
-def main(args=None):
-    rclpy.init(args=args)
+def main():
+    import sys
+    rclpy.init(args=sys.argv)
     node = ToteAlignNode()
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)

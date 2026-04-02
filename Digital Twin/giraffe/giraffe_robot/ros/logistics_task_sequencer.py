@@ -2414,8 +2414,9 @@ class LogisticsTaskSequencer(Node):
 # Main
 # =====================================================================
 
-def main(args=None):
-    rclpy.init(args=args)
+def main():
+    import sys
+    rclpy.init(args=sys.argv)
     node = LogisticsTaskSequencer()
 
     from rclpy.executors import MultiThreadedExecutor

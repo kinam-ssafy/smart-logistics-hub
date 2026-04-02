@@ -69,8 +69,9 @@ class GiraffeRobot(Node):
             )
 
 
-def main(args=None):
-    rclpy.init(args=args)
+def main():
+    import sys
+    rclpy.init(args=sys.argv)
     node = GiraffeRobot()
     executor = MultiThreadedExecutor(num_threads=4)
     executor.add_node(node)
