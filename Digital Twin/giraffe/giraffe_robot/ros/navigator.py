@@ -49,6 +49,13 @@ class Navigator:
         self._navigating = False   # 이동 진행 중 여부
         self._working = False      # 작업(PICKUP 등) 진행 중 여부
 
+        # 충돌 회피: collision_monitor 와 연동
+        self._nav_state_pub = node.create_publisher(String, 'robot_nav_state', 10)
+        node.create_subscription(
+            String, 'speed_override', self._on_speed_override, 10)
+        self._speed_override = 1.0       # 현재 속도 배율 (1.0 = 정상)
+        self._collision_stopped = False  # 충돌 회피로 정지 중 여부
+
         # RViz2 미션 웨이포인트 시각화 (상대 경로 → /robot_XX/mission_waypoints)
         self._marker_pub = node.create_publisher(MarkerArray, 'mission_waypoints', 10)
 
@@ -88,9 +95,16 @@ class Navigator:
     # 메인 루프 (10Hz)
     # ------------------------------------------------------------------
     def _tick(self):
+        # collision_monitor 에 현재 상태 발행
+        self._publish_nav_state()
+
         # ESTOP 처리
         if self._mission.estop:
             self._handle_estop()
+            return
+
+        # 충돌 회피 정지 중이면 대기
+        if self._collision_stopped:
             return
 
         # 이미 작업 중이면 대기
@@ -224,6 +238,11 @@ class Navigator:
         if not self._navigating:
             return
 
+        # 충돌 회피 정지 중 받은 가짜 도착 결과 무시
+        if self._collision_stopped:
+            self._navigating = False
+            return
+
         self._navigating = False
 
         if msg.z < 0:
@@ -307,6 +326,69 @@ class Navigator:
                 f'[Navigator] 다음 노드 [{self._mission.node_index}/{len(self._mission.nodes)}] '
                 f'node={next_node.node_id}'
             )
+
+    # ------------------------------------------------------------------
+    # 충돌 회피: 상태 발행
+    # ------------------------------------------------------------------
+    def _publish_nav_state(self):
+        cur = self._mission.current_node()
+        info = {
+            'cart_state': int(self._state.cart_state),
+            'target_x': float(cur.target_x) if cur else 0.0,
+            'target_y': float(cur.target_y) if cur else 0.0,
+        }
+        msg = String()
+        msg.data = json.dumps(info)
+        self._nav_state_pub.publish(msg)
+
+    # ------------------------------------------------------------------
+    # 충돌 회피: speed_override 수신
+    # ------------------------------------------------------------------
+    def _on_speed_override(self, msg: String):
+        try:
+            data = json.loads(msg.data)
+        except json.JSONDecodeError:
+            return
+
+        # abort 신호: 미션 포기 → IDLE (FMS가 경로 재할당)
+        if data.get('abort', False):
+            self._collision_stopped = False
+            self._navigating = False
+            self._working = False
+            self._speed_override = 1.0
+            self._mission.mission_id = ''
+            self._mission.nodes = []
+            self._mission.node_index = 0
+            self._state.current_mission_id = ''
+            self._reporter.report_state(CartState.IDLE)
+            self._logger.warn(
+                '[Navigator] 충돌 회피: 미션 포기 → IDLE (FMS 경로 재할당 대기)')
+            return
+
+        new_factor = data.get('speed_factor', 1.0)
+        prev_factor = self._speed_override
+        self._speed_override = new_factor
+
+        if new_factor == 0.0 and not self._collision_stopped:
+            # 정지: 현재 위치를 target으로 재발행
+            self._collision_stopped = True
+            self._reporter.report_state(CartState.AVOIDING)
+            stop_msg = Point(x=self._state.x, y=self._state.y, z=0.0)
+            self._target_pub.publish(stop_msg)
+            self._logger.info('[Navigator] 충돌 회피: STOP')
+
+        elif new_factor > 0.0 and self._collision_stopped:
+            # 재개: 원래 target 재발행
+            self._collision_stopped = False
+            cur = self._mission.current_node()
+            if cur and self._navigating:
+                self._logger.info(
+                    f'[Navigator] 충돌 회피 해제: 이동 재개 → '
+                    f'({cur.target_x:.2f}, {cur.target_y:.2f})')
+                self._send_target(cur)
+            elif cur and not self._navigating:
+                self._reporter.report_state(CartState.MOVING)
+                self._send_target(cur)
 
     # ------------------------------------------------------------------
     # 실패 처리
