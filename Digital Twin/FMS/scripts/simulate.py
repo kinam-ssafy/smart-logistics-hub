@@ -84,35 +84,13 @@ def check_fms():
         return False
 
 
-# ── 대화형 입력 ──────────────────────────────────────
+# ── 고정 파라미터 ──────────────────────────────────────
 
-def ask_int(prompt: str, default: int) -> int:
-    raw = input(f"  {prompt} [{default}]: ").strip()
-    if not raw:
-        return default
-    try:
-        value = int(raw)
-        if value <= 0:
-            print(f"    0 이하 불가, 기본값 {default} 사용")
-            return default
-        return value
-    except ValueError:
-        print(f"    숫자가 아님, 기본값 {default} 사용")
-        return default
-
-
-def confirm(params: dict) -> bool:
-    total = params["order_rate"] * params["duration_minutes"]
-    print()
-    print("─" * 40)
-    print(f"  분당 주문 수      : {params['order_rate']}")
-    print(f"  주문당 최대 품목  : {params['max_items_per_order']}")
-    print(f"  시뮬레이션 시간   : {params['duration_minutes']}분")
-    print(f"  참여 카트 수      : {params['robot_count']}")
-    print(f"  → 총 주문 수      : {total}건")
-    print("─" * 40)
-    ans = input("  이 설정으로 시작할까요? (Y/n): ").strip().lower()
-    return ans in ("", "y", "yes")
+ROBOT_COUNT = 20
+ORDER_COUNT = 20
+MAX_ITEMS_PER_ORDER = 5
+# 첫 번째 주문: F 카테고리 선반 3번, 5번에서 각 1개씩 고정
+FIRST_ORDER_SHELVES = [3, 5]
 
 
 # ── 핵심 로직 ───────────────────────────────────────
@@ -132,50 +110,15 @@ def load_shelf_items(conn, category_code: str) -> dict[int, list[int]]:
     return result
 
 
-def ask_first_order_shelf(conn) -> list[int] | None:
-    """보라색 토트(F 카테고리) 선반 두 개 선택 — 각 선반에서 item_id 1개씩 반환.
-    Enter 건너뛰면 None 반환 (랜덤 처리)."""
+def get_first_order_items(conn) -> list[int]:
+    """F 카테고리 선반 3번, 5번에서 item_id 1개씩 반환 (고정)."""
     shelf_items = load_shelf_items(conn, "F")
-    if not shelf_items:
-        return None
-
-    shelf_nums = sorted(shelf_items.keys())
-    print("\n[첫 번째 주문] 보라색 토트(F) 선반 2개를 선택하세요. (Enter = 랜덤)")
-    for i, sn in enumerate(shelf_nums, 1):
-        print(f"  {i:2d}. F-{sn:02d}")
-
-    def pick_shelf(label: str, exclude: int | None = None) -> int | None:
-        while True:
-            raw = input(f"  {label} 번호 입력 (1~{len(shelf_nums)}, Enter=랜덤): ").strip()
-            if not raw:
-                return None
-            try:
-                idx = int(raw) - 1
-                if not (0 <= idx < len(shelf_nums)):
-                    print("  범위 초과, 다시 입력하세요.")
-                    continue
-                chosen = shelf_nums[idx]
-                if chosen == exclude:
-                    print("  첫 번째와 같은 선반입니다. 다른 번호를 입력하세요.")
-                    continue
-                return chosen
-            except ValueError:
-                print("  숫자가 아닙니다. 다시 입력하세요.")
-
-    shelf1 = pick_shelf("첫 번째 피킹 선반")
-    if shelf1 is None:
-        return None
-    print(f"  → F-{shelf1:02d} 선택됨")
-
-    shelf2 = pick_shelf("두 번째 피킹 선반", exclude=shelf1)
-    if shelf2 is None:
-        return None
-    print(f"  → F-{shelf2:02d} 선택됨")
-
-    # 각 선반에서 item_id 1개씩 선택
-    item1 = random.choice(shelf_items[shelf1])
-    item2 = random.choice(shelf_items[shelf2])
-    return [item1, item2]
+    items = []
+    for sn in FIRST_ORDER_SHELVES:
+        if sn not in shelf_items:
+            raise RuntimeError(f"F 카테고리 선반 {sn}번에 아이템이 없습니다.")
+        items.append(random.choice(shelf_items[sn]))
+    return items
 
 
 def load_item_ids(conn, categories: list[str] | None = None, exclude_categories: list[str] | None = None) -> list[int]:
@@ -326,7 +269,9 @@ def main():
 
     print()
     print("=" * 50)
-    print("  FMS 시뮬레이션")
+    print("  FMS 시뮬레이션 (자동 모드)")
+    print(f"  로봇 {ROBOT_COUNT}대 / 주문 {ORDER_COUNT}건 일괄 투입")
+    print(f"  첫 주문: F 카테고리 선반 {FIRST_ORDER_SHELVES}")
     print("=" * 50)
 
     # ── 1. 사전 검증 ──
@@ -342,62 +287,42 @@ def main():
         sys.exit(1)
     print("  OK")
 
-    # ── 2. 파라미터 입력 ──
-    print("\n[설정] 시뮬레이션 파라미터를 입력하세요. (Enter = 기본값)")
     params = {
-        "order_rate": ask_int("분당 주문 수", 10),
-        "max_items_per_order": ask_int("주문당 최대 품목 수", 5),
-        "duration_minutes": ask_int("시뮬레이션 시간(분)", 30),
-        "robot_count": ask_int("참여 카트 수", 50),
+        "order_count": ORDER_COUNT,
+        "max_items_per_order": MAX_ITEMS_PER_ORDER,
+        "robot_count": ROBOT_COUNT,
     }
 
-    if not confirm(params):
-        print("취소되었습니다.")
-        sys.exit(0)
-
-    order_rate = params["order_rate"]
-    max_items = params["max_items_per_order"]
-    duration = params["duration_minutes"]
-    interval = 60.0 / order_rate  # 주문 간 대기 시간 (초)
-
-    # ── 3. DB 연결 + items 로드 ──
+    # ── 2. DB 연결 + items 로드 ──
     _conn = psycopg2.connect(DB_DSN)
     try:
         item_ids = load_item_ids(_conn, exclude_categories=["F"])
         print(f"\n[DATA] items 테이블에서 {len(item_ids)}개 상품 로드 완료 (F 카테고리 제외)")
 
-        # 첫 번째 주문용 선반 선택 (보라색 토트 F)
-        first_order_items = ask_first_order_shelf(_conn)
+        # 첫 번째 주문용 아이템 (F 카테고리 선반 3, 5번 고정)
+        first_order_items = get_first_order_items(_conn)
+        print(f"[DATA] 첫 주문 아이템: {first_order_items} (F 선반 {FIRST_ORDER_SHELVES})")
 
-        # ── 4. 세션 생성 ──
+        # ── 3. 세션 생성 ──
         _session_id = create_session(_conn, params)
-        print(f"[SESSION] 세션 생성: session_id={_session_id}")
-        print(f"  → pg_notify('new_session', '{_session_id}') 발생")
+        print(f"\n[SESSION] 세션 생성: session_id={_session_id}")
 
-        # ── 5. 주문 생성 루프 ──
-        total_orders = order_rate * duration
-        print(f"\n[ORDER] 주문 생성 시작 (총 {total_orders}건, 간격 {interval:.1f}초)")
+        # ── 4. 주문 일괄 생성 (대기 없이 한번에) ──
+        print(f"\n[ORDER] 주문 {ORDER_COUNT}건 일괄 생성 중...")
 
-        for seq in range(1, total_orders + 1):
-            if seq == 1 and first_order_items:
-                # 첫 주문: 지정된 2개 아이템 고정
+        for seq in range(1, ORDER_COUNT + 1):
+            if seq == 1:
                 create_order(_conn, _session_id, first_order_items, len(first_order_items), seq, fixed=True)
             else:
-                create_order(_conn, _session_id, item_ids, max_items, seq)
+                create_order(_conn, _session_id, item_ids, MAX_ITEMS_PER_ORDER, seq)
 
-            if seq % 10 == 0 or seq == total_orders:
-                print(f"  {seq}/{total_orders}건 생성됨")
+        print(f"[ORDER] 주문 {ORDER_COUNT}건 생성 완료")
 
-            if seq < total_orders:
-                time.sleep(interval)
-
-        print(f"[ORDER] 주문 생성 완료: {total_orders}건")
-
-        # ── 6. 완료 대기 ──
-        timeout_sec = duration * 60 * 2  # duration의 2배
+        # ── 5. 완료 대기 ──
+        timeout_sec = 600  # 10분
         completed = wait_for_completion(_conn, _session_id, timeout_sec)
 
-        # ── 7. 세션 종료 ──
+        # ── 6. 세션 종료 ──
         summary = build_result_summary(_conn, _session_id)
         if completed:
             finish_session(_conn, _session_id, summary)
@@ -413,11 +338,10 @@ def main():
             _conn.commit()
             print(f"\n[SESSION] 세션 {_session_id} ABORTED (타임아웃)")
 
-        # 결과 출력
         print(f"\n[RESULT]")
         print(json.dumps(summary, indent=2, ensure_ascii=False))
 
-        _session_id = None  # signal_handler 중복 방지
+        _session_id = None
 
     except Exception as e:
         print(f"\n[ERROR] 예외 발생: {e}")
