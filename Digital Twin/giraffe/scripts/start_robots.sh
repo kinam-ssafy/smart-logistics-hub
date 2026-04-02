@@ -158,6 +158,21 @@ sleep 2  # endpoint 초기화 대기
 # echo "  초기 위치 설정 완료"
 
 # -----------------------------------------------------------------
+# 2.9. 전방 충돌 회피 노드 (1개로 전체 로봇 관리)
+# -----------------------------------------------------------------
+echo ""
+echo "[2.9] 전방 충돌 회피 노드 시작 (robot_count=$N)..."
+python3 "$PACKAGE_DIR/giraffe_robot/ros/front_avoidance_node.py" \
+    --ros-args \
+    -p robot_count:=$N \
+    -p detect_distance:=1.0 \
+    -p detect_half_width:=0.4 \
+    -p robot_radius:=0.3 \
+    &
+PIDS+=($!)
+echo "  front_avoidance (PID: ${PIDS[-1]})"
+
+# -----------------------------------------------------------------
 # 3. giraffe_robot (FMS gRPC 연동)
 # -----------------------------------------------------------------
 if [[ "$NAV2_ONLY" == "false" ]]; then
