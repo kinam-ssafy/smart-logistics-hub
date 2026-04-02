@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use sqlx::PgPool;
 use sqlx::postgres::PgListener;
 
@@ -44,9 +45,8 @@ pub async fn run(pool: PgPool, fms: FmsState, router: CommandRouter) {
                 }
             }
             "new_order" => {
-                if let Ok(order_id) = notification.payload().parse::<i32>() {
-                    try_dispatch(&pool, &fms, &router, Some(order_id)).await;
-                }
+                // 주문이 들어오면 가용 카트가 있는 한 PENDING 주문을 모두 디스패치
+                dispatch_all(&pool, &fms, &router).await;
             }
             "end_session" => {
                 if let Ok(session_id) = notification.payload().parse::<i32>() {
@@ -62,52 +62,63 @@ pub async fn run(pool: PgPool, fms: FmsState, router: CommandRouter) {
     }
 }
 
-/// 미션 발급 시도.
-/// - `specific_order_id`: Some이면 해당 주문만, None이면 PENDING 주문 중 우선순위 높은 것 1건.
-/// - IDLE + 배터리 충분한 카트가 없으면 아무것도 하지 않음 (다음 트리거 때 재시도).
-pub async fn try_dispatch(
+/// PENDING 주문과 가용 카트가 남아있는 한 계속 디스패치.
+/// new_order 이벤트, 미션 완료(IDLE 전환) 시 호출.
+pub async fn dispatch_all(
     pool: &PgPool,
     fms: &FmsState,
     router: &CommandRouter,
-    specific_order_id: Option<i32>,
 ) {
     let session_id = fms.session_id.load(std::sync::atomic::Ordering::Relaxed);
     if session_id == 0 {
-        return; // 활성 세션 없음
+        return;
     }
 
-    // IDLE + 배터리 충분 + 미션 없는 카트 선택
-    let cart_id = match fms.carts.read().await.find_dispatchable_cart(MIN_BATTERY) {
-        Some(id) => id,
-        None => {
-            println!("미션 대기: 가용 카트 없음 (IDLE + 배터리≥{}%)", MIN_BATTERY);
-            return;
+    loop {
+        // 활성 미션이 있는 카트 목록
+        let busy_carts: HashSet<i32> = fms.missions.read().await
+            .by_cart.keys().copied().collect();
+
+        // 가용 카트 선택
+        let cart_id = match fms.carts.read().await.find_dispatchable_cart(MIN_BATTERY, &busy_carts) {
+            Some(id) => id,
+            None => break, // 가용 카트 없음
+        };
+
+        // PENDING 주문 1건 조회
+        let row: Option<(i32,)> = sqlx::query_as(
+            "SELECT order_id FROM orders \
+             WHERE session_id = $1 AND status = 'PENDING' \
+             ORDER BY priority DESC, created_at \
+             LIMIT 1",
+        )
+        .bind(session_id)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+        let order_id = match row {
+            Some((id,)) => id,
+            None => break, // PENDING 주문 없음
+        };
+
+        // 디스패치 실행
+        if !try_dispatch_one(pool, fms, router, cart_id, order_id).await {
+            // 경로 생성 실패 시에도 다음 주문 시도 (다른 카트/주문 조합은 성공할 수 있음)
+            continue;
         }
-    };
+    }
+}
 
-    // PENDING 주문 조회
-    let order_id = match specific_order_id {
-        Some(id) => id,
-        None => {
-            let row: Option<(i32,)> = sqlx::query_as(
-                "SELECT order_id FROM orders \
-                 WHERE session_id = $1 AND status = 'PENDING' \
-                 ORDER BY priority DESC, created_at \
-                 LIMIT 1",
-            )
-            .bind(session_id)
-            .fetch_optional(pool)
-            .await
-            .ok()
-            .flatten();
-
-            match row {
-                Some((id,)) => id,
-                None => return, // PENDING 주문 없음
-            }
-        }
-    };
-
+/// 특정 카트에 특정 주문을 디스패치. 성공 시 true 반환.
+async fn try_dispatch_one(
+    pool: &PgPool,
+    fms: &FmsState,
+    router: &CommandRouter,
+    cart_id: i32,
+    order_id: i32,
+) -> bool {
     println!("미션 발급 시도: order={order_id} → cart={cart_id}");
 
     // 주문 상태를 PROCESSING으로 먼저 업데이트 (중복 발급 방지)
@@ -120,7 +131,7 @@ pub async fn try_dispatch(
     .await;
 
     if updated.as_ref().map(|r| r.rows_affected()).unwrap_or(0) == 0 {
-        return; // 이미 다른 트리거에서 처리됨
+        return false; // 이미 다른 트리거에서 처리됨
     }
 
     // 미션 생성 + DB INSERT
@@ -130,7 +141,6 @@ pub async fn try_dispatch(
         Some(cmd) => {
             let mission_id = cmd.mission_id.clone();
 
-            // 노드 목록 출력
             let action_name = |a: i32| match a {
                 0 => "MOVE",
                 1 => "PICKUP",
@@ -166,14 +176,17 @@ pub async fn try_dispatch(
             if router.send_to_cart(cart_id, cmd).await {
                 fms.missions.write().await.register(active);
                 println!("미션 발급: order={order_id} → cart={cart_id} mission={mission_id}");
+                true
             } else {
                 eprintln!("미션 전송 실패: cart={cart_id} 연결 없음");
                 rollback_order(pool, order_id).await;
+                false
             }
         }
         None => {
             eprintln!("미션 생성 실패: order={order_id}");
             rollback_order(pool, order_id).await;
+            false
         }
     }
 }

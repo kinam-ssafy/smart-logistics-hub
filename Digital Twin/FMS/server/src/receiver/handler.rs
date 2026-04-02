@@ -70,7 +70,7 @@ impl CartStatusHandler {
                     let fms2 = fms.clone();
                     let r2 = r.clone();
                     tokio::spawn(async move {
-                        crate::scheduler::try_dispatch(&pool2, &fms2, &r2, None).await;
+                        crate::scheduler::dispatch_all(&pool2, &fms2, &r2).await;
                     });
                 }
             }
