@@ -1,6 +1,7 @@
 using UnityEngine;
 using Unity.Robotics.ROSTCPConnector;
 using RosMessageTypes.Geometry;
+using GiraffeBot.Robot;
 
 namespace GiraffeBot.ROS2
 {
@@ -20,6 +21,7 @@ namespace GiraffeBot.ROS2
         public float cmdTimeout = 0.5f;
 
         private ArticulationBody rootBody;
+        private FrontCollisionAvoidance collisionAvoidance;
         private float navLinX, navLinY;
         private float lastCmdTime = -999f;
         private string resolvedTopic;
@@ -42,6 +44,11 @@ namespace GiraffeBot.ROS2
 
             // 초기 방향을 고정값으로 저장
             fixedRotation = rootBody.transform.rotation;
+
+            // 전방 충돌 회피 컴포넌트 — 없으면 루트에 자동 부착
+            collisionAvoidance = transform.root.GetComponentInChildren<FrontCollisionAvoidance>();
+            if (collisionAvoidance == null)
+                collisionAvoidance = transform.root.gameObject.AddComponent<FrontCollisionAvoidance>();
 
             resolvedTopic = $"/{robotNamespace}/cmd_vel";
             var ros = ROSConnection.GetOrCreateInstance();
@@ -79,6 +86,11 @@ namespace GiraffeBot.ROS2
             // ROS X(forward) -> Unity Z, ROS Y(left) -> Unity -X
             Vector3 localVel = new Vector3(-navLinY, 0f, navLinX);
             Vector3 worldVel = fixedRotation * localVel;
+
+            // 전방 충돌 회피: 이동 방향에 다른 로봇이 있으면 정지
+            if (collisionAvoidance != null &&
+                collisionAvoidance.CheckBlocked(worldVel.normalized))
+                return;
 
             rootBody.TeleportRoot(
                 rootBody.transform.position + worldVel * dt,

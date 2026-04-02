@@ -210,6 +210,7 @@ namespace GiraffeBot.ROS2
         // ── Object Pool 런타임 상태 ──
         GameObject spawnedInstance;           // 단일 스폰 (하위 호환)
         List<GameObject> spawnedInstances = new List<GameObject>(); // 다중 스폰
+        int poolIndex = 0;                   // 순차 스폰 인덱스
         Transform originalPickObject;
         float currentGripperOpenAngle;
         float currentGripperCloseAngle = 9f;
@@ -407,10 +408,11 @@ namespace GiraffeBot.ROS2
             if (originalPickObject != null && originalPickObject.gameObject.activeSelf)
                 originalPickObject.gameObject.SetActive(false);
 
-            // ── Object Pool에서 랜덤 선택 ──
+            // ── Object Pool에서 순차 선택 ──
             if (objectPool.Count > 0)
             {
-                int idx = Random.Range(0, objectPool.Count);
+                int idx = poolIndex % objectPool.Count;
+                poolIndex++;
                 var entry = objectPool[idx];
 
                 // ── 1. Pick 타겟: spawnRange 안에 스폰 ──
