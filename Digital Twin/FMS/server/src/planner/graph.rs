@@ -1,7 +1,7 @@
 use serde::Deserialize;
 
 /// 로봇 이동 속도 (m/s) — 엣지 cost 계산용
-const ROBOT_SPEED: f64 = 2.2;
+const ROBOT_SPEED: f64 = 2.4;
 
 /// ros_graph.json을 바이너리에 임베드
 const GRAPH_JSON: &str = include_str!("../../data/ros_graph.json");
