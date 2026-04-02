@@ -45,6 +45,9 @@ namespace GiraffeBot.ROS2
         private float stuckTimer = 0f;
         private Vector3 lastPosition;
 
+        // 충돌 회피: 외부 속도 배율 (collision_monitor → 0.0~1.0)
+        private float speedScale = 1.0f;
+
         private void Start()
         {
             foreach (var ab in GetComponentsInChildren<ArticulationBody>())
@@ -72,12 +75,17 @@ namespace GiraffeBot.ROS2
             string configTopic = $"/{robotNamespace}/nav_config";
             ros.Subscribe<StringMsg>(configTopic, OnNavConfigReceived);
 
+            // speed_scale 구독 (충돌 회피: 0.0~1.0 배율)
+            string scaleTopic = $"/{robotNamespace}/speed_scale";
+            ros.Subscribe<Float32Msg>(scaleTopic, OnSpeedScaleReceived);
+
             // nav_result 발행 (도착 시 실제 위치를 ROS 좌표로)
             string resultTopic = $"/{robotNamespace}/nav_result";
             ros.RegisterPublisher<PointMsg>(resultTopic);
 
             Debug.Log($"[{robotNamespace}] WaypointNavigator: listening on {targetTopic}");
             Debug.Log($"[{robotNamespace}] WaypointNavigator: config on {configTopic}");
+            Debug.Log($"[{robotNamespace}] WaypointNavigator: scale on {scaleTopic}");
             Debug.Log($"[{robotNamespace}] WaypointNavigator: speed={maxSpeed} accel={acceleration} decel={decelDistance}");
         }
 
@@ -111,6 +119,12 @@ namespace GiraffeBot.ROS2
             public float decel_distance;
             public float arrival_threshold;
             public float stuck_timeout;
+        }
+
+        private void OnSpeedScaleReceived(Float32Msg msg)
+        {
+            speedScale = Mathf.Clamp01((float)msg.data);
+            Debug.Log($"[{robotNamespace}] SpeedScale: {speedScale:F2}");
         }
 
         private void OnTargetPoseReceived(PointMsg msg)
@@ -150,11 +164,12 @@ namespace GiraffeBot.ROS2
                 return;
             }
 
-            // 속도 계산: 가속 → 순항 → 감속
-            float desiredSpeed = maxSpeed;
+            // 속도 계산: 가속 → 순항 → 감속 (speedScale 적용)
+            float effectiveMaxSpeed = maxSpeed * speedScale;
+            float desiredSpeed = effectiveMaxSpeed;
             if (remainDist < decelDistance)
             {
-                desiredSpeed = Mathf.Max(0.1f, maxSpeed * (remainDist / decelDistance));
+                desiredSpeed = Mathf.Max(0.1f, effectiveMaxSpeed * (remainDist / decelDistance));
             }
 
             float dt = Time.fixedDeltaTime;
