@@ -89,6 +89,7 @@ def check_fms():
 ROBOT_COUNT = 20
 ORDER_COUNT = 20
 MAX_ITEMS_PER_ORDER = 5
+ORDER_INTERVAL_SEC = 6  # 주문 간 간격 (초)
 # 첫 번째 주문: F 카테고리 선반 3번, 5번에서 각 1개씩 고정
 FIRST_ORDER_SHELVES = [3, 5]
 
@@ -270,7 +271,7 @@ def main():
     print()
     print("=" * 50)
     print("  FMS 시뮬레이션 (자동 모드)")
-    print(f"  로봇 {ROBOT_COUNT}대 / 주문 {ORDER_COUNT}건 일괄 투입")
+    print(f"  로봇 {ROBOT_COUNT}대 / 첫 주문(F) + {ORDER_COUNT}건 ({ORDER_INTERVAL_SEC}초 간격)")
     print(f"  첫 주문: F 카테고리 선반 {FIRST_ORDER_SHELVES}")
     print("=" * 50)
 
@@ -307,16 +308,21 @@ def main():
         _session_id = create_session(_conn, params)
         print(f"\n[SESSION] 세션 생성: session_id={_session_id}")
 
-        # ── 4. 주문 일괄 생성 (대기 없이 한번에) ──
-        print(f"\n[ORDER] 주문 {ORDER_COUNT}건 일괄 생성 중...")
+        # ── 4. 첫 주문 (F 카테고리 고정) 먼저 투입 ──
+        print(f"\n[ORDER] 첫 주문 생성 (F 선반 {FIRST_ORDER_SHELVES})...")
+        create_order(_conn, _session_id, first_order_items, len(first_order_items), 1, fixed=True)
+        print(f"  1번 주문 생성 완료 (F 카테고리 고정)")
 
-        for seq in range(1, ORDER_COUNT + 1):
-            if seq == 1:
-                create_order(_conn, _session_id, first_order_items, len(first_order_items), seq, fixed=True)
-            else:
-                create_order(_conn, _session_id, item_ids, MAX_ITEMS_PER_ORDER, seq)
+        # ── 5. 나머지 주문 순차 투입 (6초 간격) ──
+        total = ORDER_COUNT + 1  # 첫 주문 포함 총 건수
+        print(f"\n[ORDER] 나머지 {ORDER_COUNT}건 순차 생성 ({ORDER_INTERVAL_SEC}초 간격)...")
 
-        print(f"[ORDER] 주문 {ORDER_COUNT}건 생성 완료")
+        for seq in range(2, total + 1):
+            time.sleep(ORDER_INTERVAL_SEC)
+            create_order(_conn, _session_id, item_ids, MAX_ITEMS_PER_ORDER, seq)
+            print(f"  {seq - 1}/{ORDER_COUNT}건 생성됨")
+
+        print(f"[ORDER] 주문 생성 완료: 총 {total}건 (첫 주문 + {ORDER_COUNT}건)")
 
         # ── 5. 완료 대기 ──
         timeout_sec = 600  # 10분
