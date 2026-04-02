@@ -27,6 +27,8 @@ N=${1:-1}
 ENABLE_RVIZ=false
 NAV2_ONLY=false
 NO_ARM=false
+LOG_LEVEL="warn"   # 기본 로그 레벨 (warn: WARN/ERROR만 출력)
+export RCUTILS_LOG_MIN_SEVERITY=WARN  # ROS2 전역 로그 레벨
 
 # 옵션 파싱
 shift || true
@@ -35,6 +37,7 @@ for arg in "$@"; do
         --rviz)      ENABLE_RVIZ=true ;;
         --nav2-only) NAV2_ONLY=true ;;
         --no-arm)    NO_ARM=true ;;
+        --verbose)   LOG_LEVEL="info"; export RCUTILS_LOG_MIN_SEVERITY=INFO ;;
     esac
 done
 
@@ -171,6 +174,7 @@ if [[ "$NAV2_ONLY" == "false" ]]; then
             --ros-args \
             -r __ns:=/$NS \
             -p cart_id:=$i \
+            --log-level $LOG_LEVEL \
             &
         PIDS+=($!)
         echo "  giraffe_robot [$NS] cart_id=$i (PID: ${PIDS[-1]})"
@@ -178,6 +182,23 @@ if [[ "$NAV2_ONLY" == "false" ]]; then
 else
     echo ""
     echo "[3/3] --nav2-only 모드: giraffe_robot 건너뜀"
+fi
+
+# -----------------------------------------------------------------
+# 3.5. collision_monitor (단일 인스턴스, Edge 기반 충돌 감시)
+# -----------------------------------------------------------------
+if [[ "$NAV2_ONLY" == "false" ]]; then
+    GRAPH_PATH="$PACKAGE_DIR/../FMS/server/data/ros_graph.json"
+    echo ""
+    echo "[3.5] collision_monitor 시작 (graph=$GRAPH_PATH)..."
+    cd "$PACKAGE_DIR" && python3 -m giraffe_robot.collision.monitor \
+        --ros-args \
+        -p robot_count:=$N \
+        -p graph_path:="$GRAPH_PATH" \
+        --log-level $LOG_LEVEL \
+        &
+    PIDS+=($!)
+    echo "  collision_monitor (PID: ${PIDS[-1]})"
 fi
 
 # -----------------------------------------------------------------
@@ -191,12 +212,12 @@ if [[ "$NAV2_ONLY" == "false" && "$NO_ARM" == "false" ]]; then
         NS=$(printf 'robot_%02d' $i)
 
         python3 "$PACKAGE_DIR/giraffe_robot/ros/tote_align_node.py" \
-            --ros-args -p robot_namespace:=$NS &
+            --ros-args -p robot_namespace:=$NS --log-level $LOG_LEVEL &
         PIDS+=($!)
         echo "  tote_align [$NS] (PID: ${PIDS[-1]})"
 
         python3 "$PACKAGE_DIR/giraffe_robot/ros/logistics_task_sequencer.py" \
-            --ros-args -p robot_namespace:=$NS &
+            --ros-args -p robot_namespace:=$NS --log-level $LOG_LEVEL &
         PIDS+=($!)
         echo "  sequencer  [$NS] (PID: ${PIDS[-1]})"
     done
