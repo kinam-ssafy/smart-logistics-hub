@@ -21,8 +21,8 @@ namespace GiraffeBot.ROS2
 
         [Header("Motion Control (defaults — overridden by nav_config topic)")]
         public float maxSpeed = 2.4f;
-        public float acceleration = 3.0f;
-        public float decelDistance = 3.5f;
+        public float acceleration = 10.0f;
+        public float decelDistance = 0.5f;
         public float arrivalThreshold = 0.1f;
 
         [Header("Stuck Detection")]
