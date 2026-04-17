@@ -13,7 +13,6 @@ Edge-Based Collision Monitor
 
 import json
 import math
-import time as _time
 
 import rclpy
 from rclpy.node import Node
@@ -24,14 +23,12 @@ from std_msgs.msg import String, Float32
 # 상수
 # ---------------------------------------------------------------------------
 CHECK_HZ = 5               # 충돌 체크 주기 (Hz)
-OFF_GRAPH_THRESHOLD = 2.0   # Edge에서 이 이상 떨어지면 off-graph (m)
-CONVERGE_PROGRESS = 0.7     # 공유 Waypoint 접근 판정 기준
-SAFE_DISTANCE = 3.5         # 같은 Edge 위 이 거리 이내면 정지 (m)
-WARN_DISTANCE = 6.0         # 같은 Edge 위 이 거리 이내면 감속 (m)
-HEADON_IDLE_SEC = 5.0       # 마주보기 정지 후 IDLE 전환 시간 (s)
-DEADLOCK_WARN_SEC = 15.0    # 교착 경고 시간 (s)
+OFF_GRAPH_THRESHOLD = 2.0  # Edge에서 이 이상 떨어지면 off-graph (m)
+SAFE_DISTANCE = 3.5        # 같은/인접 Edge 위 이 거리 이내면 정지 (m)
+WARN_DISTANCE = 6.0        # 같은/인접 Edge 위 이 거리 이내면 감속 (m)
+DEADLOCK_WARN_SEC = 15.0   # 교착 경고 시간 (s)
 DEADLOCK_RELEASE_SEC = 30.0 # 교착 해제 시간 (s)
-SLOW_FACTOR = 0.3           # 감속 시 속도 비율
+SLOW_FACTOR = 0.3          # 감속 시 속도 비율
 
 
 # ---------------------------------------------------------------------------
@@ -94,7 +91,6 @@ def map_to_edge(graph: WarehouseGraph, rx, ry, tx, ty):
     best_edge = None
     best_dist = float('inf')
     best_progress = 0.0
-    best_neighbor = -1
 
     nx, ny = graph.coords[nearest]
     for nb in graph.adj[nearest]:
@@ -104,7 +100,6 @@ def map_to_edge(graph: WarehouseGraph, rx, ry, tx, ty):
             best_dist = dist
             best_edge = (min(nearest, nb), max(nearest, nb))
             best_progress = progress
-            best_neighbor = nb
 
     if best_edge is None or best_dist > OFF_GRAPH_THRESHOLD:
         return None
@@ -130,7 +125,7 @@ class RobotSlot:
     __slots__ = (
         'ns', 'x', 'y', 'cart_state', 'target_x', 'target_y',
         'edge', 'progress', 'heading_toward',
-        'last_override', 'stop_since',
+        'last_override',
     )
 
     def __init__(self, ns: str):
@@ -144,7 +139,6 @@ class RobotSlot:
         self.progress = 0.0
         self.heading_toward = -1
         self.last_override = 1.0  # 마지막으로 발행한 speed_factor
-        self.stop_since = None    # 정지 시작 시각 (float, epoch)
 
 
 # ---------------------------------------------------------------------------
@@ -297,35 +291,13 @@ class CollisionMonitor(Node):
 
                 factor = self._evaluate_pair(a, b)
                 if factor is not None:
-                    if factor == self.HEADON:
-                        # 마주보기 → 둘 다 정지
-                        conflicts[a.ns] = min(conflicts.get(a.ns, 1.0), 0.0)
-                        conflicts[b.ns] = min(conflicts.get(b.ns, 1.0), 0.0)
-                    else:
-                        loser = self._pick_loser(a, b)
-                        cur = conflicts.get(loser.ns, 1.0)
-                        conflicts[loser.ns] = min(cur, factor)
+                    loser = self._pick_loser(a, b)
+                    cur = conflicts.get(loser.ns, 1.0)
+                    conflicts[loser.ns] = min(cur, factor)
 
         # 3) override 발행 (상태 변화 시에만)
-        now = _time.time()
         for ns, slot in self._robots.items():
             desired = conflicts.get(ns, 1.0)
-
-            # 정지 타임아웃 체크
-            if desired == 0.0:
-                if slot.stop_since is None:
-                    slot.stop_since = now
-                elif now - slot.stop_since > HEADON_IDLE_SEC:
-                    # 마주보기 등으로 10초 이상 정지 → IDLE 전환 요청
-                    self.get_logger().warn(
-                        f'[CollisionMonitor] {ns} → IDLE 전환 요청 '
-                        f'({HEADON_IDLE_SEC}s 정지 초과, FMS 경로 재할당 대기)')
-                    self._publish_override(ns, 0.0, abort=True)
-                    slot.last_override = 0.0
-                    slot.stop_since = None
-                    continue
-            else:
-                slot.stop_since = None
 
             # 상태 변화 시에만 발행
             if abs(desired - slot.last_override) > 0.01:
@@ -335,40 +307,25 @@ class CollisionMonitor(Node):
     # ------------------------------------------------------------------
     # 쌍 평가: 충돌 유형 판별 → 감속 factor 반환 (None = 충돌 아님)
     # ------------------------------------------------------------------
-    # 마주보기 여부 반환용 상수
-    HEADON = -1.0
-
     def _evaluate_pair(self, a: RobotSlot, b: RobotSlot):
-        # Case 1: Same-Edge 충돌
+        # Case 1: Same-Edge (같은 방향만 — 마주보기는 무시)
         if a.edge == b.edge:
-            if a.heading_toward != b.heading_toward:
-                # 마주보기 → 둘 다 정지 (특수값 반환)
-                return self.HEADON
-            else:
-                # 같은 방향 → 실제 거리 기반 판정
+            if a.heading_toward == b.heading_toward:
                 dist = math.hypot(a.x - b.x, a.y - b.y)
                 if dist < SAFE_DISTANCE:
-                    return 0.0          # 정지
+                    return 0.0
                 elif dist < WARN_DISTANCE:
-                    return SLOW_FACTOR  # 감속
-                return None
+                    return SLOW_FACTOR
+            return None
 
-        # Case 2: Converging-Node 충돌
+        # Case 2: 인접 Edge (공유 endpoint 있음) → 거리 기반 판정
         shared = self._shared_endpoint(a.edge, b.edge)
         if shared is not None:
-            a_toward_shared = (a.heading_toward == shared)
-            b_toward_shared = (b.heading_toward == shared)
-
-            if a_toward_shared and b_toward_shared:
-                # 둘 다 공유 노드로 접근 중
-                a_prog = self._progress_toward(a, shared)
-                b_prog = self._progress_toward(b, shared)
-                if a_prog > CONVERGE_PROGRESS and b_prog > CONVERGE_PROGRESS:
-                    dist = math.hypot(a.x - b.x, a.y - b.y)
-                    if dist < SAFE_DISTANCE:
-                        return 0.0          # 정지
-                    elif dist < WARN_DISTANCE:
-                        return SLOW_FACTOR  # 감속
+            dist = math.hypot(a.x - b.x, a.y - b.y)
+            if dist < SAFE_DISTANCE:
+                return 0.0
+            elif dist < WARN_DISTANCE:
+                return SLOW_FACTOR
 
         return None
 
@@ -382,21 +339,6 @@ class CollisionMonitor(Node):
         sb = set(edge_b)
         common = sa & sb
         return common.pop() if common else None
-
-    # ------------------------------------------------------------------
-    # 유틸: 특정 노드 방향 진행률
-    # ------------------------------------------------------------------
-    @staticmethod
-    def _progress_toward(slot: RobotSlot, node_id: int):
-        """slot이 node_id 방향으로 얼마나 진행했는지 (0~1)."""
-        if slot.edge is None:
-            return 0.0
-        na, nb = slot.edge
-        if node_id == nb:
-            return slot.progress      # progress=1.0이면 nb에 도착
-        elif node_id == na:
-            return 1.0 - slot.progress  # progress=0.0이면 na에 도착
-        return 0.0
 
     # ------------------------------------------------------------------
     # 우선순위: 누가 양보하는가 (loser 반환)
