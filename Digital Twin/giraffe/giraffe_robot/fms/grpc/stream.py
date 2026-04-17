@@ -35,5 +35,5 @@ class GrpcStream:
         # 송신 큐에서 CartStatus를 꺼내 gRPC 스트림으로 흘려보내는 제너레이터
         while True:
             status = await self._queue.get()
-            print(f'[DEBUG] CartStatus 전송 cart_id={status.cart_id} x={status.x} y={status.y}', flush=True)
+            # print(f'[DEBUG] CartStatus 전송 cart_id={status.cart_id} x={status.x} y={status.y}', flush=True)
             yield status
